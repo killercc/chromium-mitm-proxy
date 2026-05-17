@@ -18,22 +18,48 @@ jobs:
       - name: Clone naiveproxy
         run: git clone --depth 1 https://github.com/klzgrad/naiveproxy.git naiveproxy
 
+      - name: Cache toolchain
+        uses: actions/cache@v4
+        with:
+          path: |
+            naiveproxy/src/third_party/llvm-build
+            naiveproxy/src/build/linux/debian_bullseye_amd64-sysroot
+            naiveproxy/src/gn/out/gn
+            /tmp/ninja
+          key: toolchain-${{ hashFiles('naiveproxy/src/DEPS') }}
+
+      - name: Cache build objects
+        uses: actions/cache@v4
+        with:
+          path: naiveproxy/src/out/Release
+          key: build-${{ hashFiles('naiveproxy/src/DEPS', 'src/net/tools/proxy_exit/**') }}
+          restore-keys: |
+            build-
+
       - name: Setup build tools
         run: |
           cd naiveproxy/src
-          # Get GN
-          GN_VER=$(grep "gn_version" DEPS | head -1 | grep -o "git_revision:[a-f0-9]*" | cut -d: -f2)
-          mkdir -p gn/out
-          curl -sL "https://chrome-infra-packages.appspot.com/dl/gn/gn/linux-amd64/+/git_revision:${GN_VER}" -o gn/out/gn.zip
-          python3 -c "import zipfile; zipfile.ZipFile('gn/out/gn.zip').extract('gn','gn/out/')"
-          chmod +x gn/out/gn
-          # Get Clang
-          python3 tools/clang/scripts/update.py
-          # Get sysroot
-          python3 build/linux/sysroot_scripts/install-sysroot.py --arch=amd64
-          # Get ninja
-          curl -sL -o /tmp/ninja-linux.zip "https://github.com/ninja-build/ninja/releases/download/v1.12.1/ninja-linux.zip"
-          python3 -c "import zipfile,os;z=zipfile.ZipFile('/tmp/ninja-linux.zip');z.extract('ninja','/tmp');os.chmod('/tmp/ninja',0o755)"
+          # GN
+          if [ ! -f gn/out/gn ]; then
+            GN_VER=$(grep "gn_version" DEPS | head -1 | grep -o "git_revision:[a-f0-9]*" | cut -d: -f2)
+            mkdir -p gn/out
+            curl -sL "https://chrome-infra-packages.appspot.com/dl/gn/gn/linux-amd64/+/git_revision:${GN_VER}" -o gn/out/gn.zip
+            python3 -c "import zipfile; zipfile.ZipFile('gn/out/gn.zip').extract('gn','gn/out/')"
+            chmod +x gn/out/gn
+          fi
+          # Clang
+          if [ ! -f third_party/llvm-build/Release+Asserts/bin/clang ]; then
+            python3 tools/clang/scripts/update.py
+          fi
+          # Sysroot
+          if [ ! -d build/linux/debian_bullseye_amd64-sysroot ]; then
+            python3 build/linux/sysroot_scripts/install-sysroot.py --arch=amd64
+          fi
+          # Ninja
+          if [ ! -f /tmp/ninja ]; then
+            curl -sL -o /tmp/ninja-linux.zip "https://github.com/ninja-build/ninja/releases/download/v1.12.1/ninja-linux.zip"
+            python3 -c "import zipfile,os;z=zipfile.ZipFile('/tmp/ninja-linux.zip');z.extract('ninja','/tmp');os.chmod('/tmp/ninja',0o755)"
+          fi
 
       - name: Copy source
         run: |
@@ -44,7 +70,8 @@ jobs:
       - name: Patch BUILD.gn
         run: |
           cd naiveproxy/src
-          cat >> net/BUILD.gn << 'EOF'
+          if ! grep -q 'proxy_exit' net/BUILD.gn; then
+            cat >> net/BUILD.gn << 'EOF'
 
           executable("proxy_exit") {
             sources = [
@@ -60,6 +87,7 @@ jobs:
             ]
           }
           EOF
+          fi
 
       - name: GN gen
         run: |
