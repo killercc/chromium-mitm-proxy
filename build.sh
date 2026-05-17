@@ -64,7 +64,6 @@ command -v ninja &>/dev/null && NINJA=ninja
 }
 
 echo "[3/5] GN gen..."
-rm -rf out/Release
 ${GN_BIN} gen out/Release --args='
 is_debug=false target_cpu="x64" is_clang=true use_sysroot=true
 fatal_linker_warnings=false treat_warnings_as_errors=false
