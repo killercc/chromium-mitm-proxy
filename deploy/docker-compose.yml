@@ -1,0 +1,22 @@
+services:
+  proxy:
+    build: .
+    command:
+      - "--ca-cert=/app/server.crt"
+      - "--ca-key=/app/server.key"
+      - "--insecure"
+      - "--listen=0.0.0.0:8080"
+      - "--user=${PROXY_USER:-}"
+      - "--pass=${PROXY_PASS:-}"
+      - "--upstream=${PROXY_UPSTREAM:-}"
+      - "--max-connections=${MAX_CONN:-2048}"
+    ports:
+      - "${LB_PORT:-8080}:8080"
+    volumes:
+      - ./server.crt:/app/server.crt:ro
+      - ./server.key:/app/server.key:ro
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          memory: 64M

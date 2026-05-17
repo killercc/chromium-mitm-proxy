@@ -1,0 +1,102 @@
+name: Build proxy_exit
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Clone naiveproxy
+        run: git clone --depth 1 https://github.com/klzgrad/naiveproxy.git naiveproxy
+
+      - name: Setup build tools
+        run: |
+          cd naiveproxy/src
+          # Get GN
+          GN_VER=$(grep "gn_version" DEPS | head -1 | grep -o "git_revision:[a-f0-9]*" | cut -d: -f2)
+          mkdir -p gn/out
+          curl -sL "https://chrome-infra-packages.appspot.com/dl/gn/gn/linux-amd64/+/git_revision:${GN_VER}" -o gn/out/gn.zip
+          python3 -c "import zipfile; zipfile.ZipFile('gn/out/gn.zip').extract('gn','gn/out/')"
+          chmod +x gn/out/gn
+          # Get Clang
+          python3 tools/clang/scripts/update.py
+          # Get sysroot
+          python3 build/linux/sysroot_scripts/install-sysroot.py --arch=amd64
+          # Get ninja
+          curl -sL -o /tmp/ninja-linux.zip "https://github.com/ninja-build/ninja/releases/download/v1.12.1/ninja-linux.zip"
+          python3 -c "import zipfile,os;z=zipfile.ZipFile('/tmp/ninja-linux.zip');z.extract('ninja','/tmp');os.chmod('/tmp/ninja',0o755)"
+
+      - name: Copy source
+        run: |
+          mkdir -p naiveproxy/src/net/tools/proxy_exit
+          cp src/net/tools/proxy_exit/*.cc src/net/tools/proxy_exit/*.h \
+            naiveproxy/src/net/tools/proxy_exit/
+
+      - name: Patch BUILD.gn
+        run: |
+          cd naiveproxy/src
+          cat >> net/BUILD.gn << 'EOF'
+
+          executable("proxy_exit") {
+            sources = [
+              "tools/proxy_exit/main.cc",
+              "tools/proxy_exit/mitm_proxy.cc",
+              "tools/proxy_exit/mitm_proxy.h",
+            ]
+            deps = [
+              ":net",
+              "//base",
+              "//crypto",
+              "//url",
+            ]
+          }
+          EOF
+
+      - name: GN gen
+        run: |
+          cd naiveproxy/src
+          ./gn/out/gn gen out/Release --args='
+            is_debug=false target_cpu="x64" is_clang=true use_sysroot=true
+            fatal_linker_warnings=false treat_warnings_as_errors=false
+            is_cronet_build=true use_udev=false use_aura=false use_ozone=false
+            use_gio=false use_platform_icu_alternatives=true use_glib=false
+            is_perfetto_embedder=true disable_file_support=true enable_websockets=false
+            use_kerberos=false disable_zstd_filter=false enable_mdns=false
+            enable_reporting=false include_transport_security_state_preload_list=false
+            enable_device_bound_sessions=false enable_bracketed_proxy_uris=true
+            enable_quic_proxy_support=true enable_disk_cache_sql_backend=false
+            use_nss_certs=false enable_backup_ref_ptr_support=false
+            enable_dangling_raw_ptr_checks=false symbol_level=0 use_clang_modules=false
+          '
+
+      - name: Build
+        run: |
+          cd naiveproxy/src
+          /tmp/ninja -C out/Release proxy_exit
+
+      - name: Strip
+        run: |
+          cd naiveproxy/src
+          third_party/llvm-build/Release+Asserts/bin/llvm-strip out/Release/proxy_exit
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: proxy_exit-linux-x64
+          path: naiveproxy/src/out/Release/proxy_exit
+
+      - name: Release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: naiveproxy/src/out/Release/proxy_exit
+          generate_release_notes: true

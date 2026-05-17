@@ -1,0 +1,18 @@
+# Binaries
+proxy_exit
+deploy/proxy_exit
+
+# Certificates (runtime generated)
+*.crt
+*.key
+*.srl
+*.pem
+
+# Editor
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db

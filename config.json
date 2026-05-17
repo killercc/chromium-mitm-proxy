@@ -1,0 +1,7 @@
+{
+  "listen": "0.0.0.0:8080",
+  "ca-cert": "server.crt",
+  "ca-key": "server.key",
+  "insecure": false,
+  "max-connections": 2048
+}

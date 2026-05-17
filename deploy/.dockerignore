@@ -1,0 +1,8 @@
+src/
+build.sh
+README.md
+.env
+*.md
+ca.key
+ca.crt
+ca.srl
