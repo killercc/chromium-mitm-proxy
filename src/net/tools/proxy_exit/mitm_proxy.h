@@ -31,6 +31,7 @@ class MitmProxy {
             NetLog* net_log,
             const NetworkTrafficAnnotationTag& traffic_annotation);
   ~MitmProxy();
+  bool Start();
   MitmProxy(const MitmProxy&) = delete;
   MitmProxy& operator=(const MitmProxy&) = delete;
 
@@ -43,7 +44,9 @@ class MitmProxy {
   void OnAcceptComplete(int result);
   void RemoveConnection(unsigned int id);
   void OnConnectionClosed(unsigned int id);
-  bool LoadCert(const std::string& cert_path, const std::string& key_path);
+  bool LoadCert(const std::string& cert_path,
+                const std::string& key_path,
+                SSLServerCredential& cred);
 
   std::unique_ptr<ServerSocket> listen_socket_;
   std::string listen_user_;

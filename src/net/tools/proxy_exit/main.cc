@@ -95,9 +95,9 @@ bool SetOption(net::ProxyOptions& config,
     config.user = v;
   else if (key == "pass")
     config.pass = v;
-  else if (key == "ca-cert")
+  else if (key == "ca-cert" && !v.empty())
     config.ca_cert = v;
-  else if (key == "ca-key")
+  else if (key == "ca-key" && !v.empty())
     config.ca_key = v;
   else if (key == "upstream")
     config.upstream_proxy = v;
@@ -176,16 +176,16 @@ int main(int argc, char* argv[]) {
 
   if (proc.HasSwitch("h") || proc.HasSwitch("help")) {
     std::cout
-        << "Usage: proxy_exit [OPTIONS | config.json]\n\n"
-           "MITM HTTP proxy with Chrome TLS/HTTP2 fingerprint.\n"
+        << "Usage: proxy_exit [config.json] [OPTIONS]\n\n"
+           "HTTP/HTTPS proxy using the Chromium network stack.\n"
            "Standard proxy protocol - works with curl -x, requests proxies, "
            "etc.\n\n"
            "Options:\n"
-           "  --listen=ADDR:PORT    Listen address (default: 0.0.0.0:8080)\n"
+           "  --listen=ADDR:PORT    Listen address (default: 127.0.0.1:8080)\n"
            "  --user=USER           Proxy auth username\n"
            "  --pass=PASS           Proxy auth password\n"
-           "  --ca-cert=PATH        CA certificate file (default: ca.crt)\n"
-           "  --ca-key=PATH         CA key file (default: ca.key)\n"
+           "  --ca-cert=PATH        PEM server certificate chain\n"
+           "  --ca-key=PATH         Matching PEM private key\n"
            "  --upstream=URL        Upstream proxy\n"
            "  --max-connections=N   Max connections (default: 2048)\n"
            "  --max-upstreams=N     Cached dynamic upstreams (32, 0 disables)\n"
@@ -195,11 +195,13 @@ int main(int argc, char* argv[]) {
            "  --idle-timeout=N      No I/O progress in seconds (30)\n"
            "  --request-timeout=N   Upload and response in seconds (120)\n"
            "  --insecure            Skip target certificate verification\n\n"
-           "First run generates ca.crt/ca.key. Trust ca.crt on clients:\n"
-           "  curl: --cacert ca.crt  OR  export CURL_CA_BUNDLE=ca.crt\n"
-           "  python: export REQUESTS_CA_BUNDLE=ca.crt\n"
-           "  system: sudo cp ca.crt /usr/local/share/ca-certificates/ && sudo "
-           "update-ca-certificates\n"
+           "  --host-resolver-rules=RULES  Chromium host mapping rules\n"
+           "  --net-log=PATH        Diagnostic network log (sensitive)\n"
+           "  --ssl-key-log-file=P  TLS key log (sensitive)\n\n"
+           "Supply both PEM paths or leave both out. Without paths, the proxy\n"
+           "uses ca.crt and ca.key if present, otherwise a temporary "
+           "in-memory\n"
+           "server certificate. It does not issue certificates per hostname.\n"
         << std::endl;
     return 0;
   }
@@ -253,11 +255,9 @@ int main(int argc, char* argv[]) {
   auto proxy = std::make_unique<net::MitmProxy>(
       std::move(sock), config, context.get(), net_log, kTrafficAnnotation);
 
+  if (!proxy->Start())
+    return 1;
   LOG(INFO) << "Listening on " << config.addr << ":" << config.port;
-  LOG(INFO) << "MITM cert: " << config.ca_cert;
-  LOG(INFO) << "Usage: curl --cacert ca.crt -x http://127.0.0.1:" << config.port
-            << " https://example.com";
-
   base::RunLoop().Run();
   return 0;
 }

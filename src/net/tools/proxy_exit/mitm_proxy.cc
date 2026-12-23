@@ -17,11 +17,13 @@
 #include "base/strings/stringprintf.h"
 #include "base/task/single_thread_task_runner.h"
 #include "base/timer/timer.h"
+#include "crypto/keypair.h"
 #include "net/base/elements_upload_data_stream.h"
 #include "net/base/io_buffer.h"
 #include "net/base/net_errors.h"
 #include "net/base/network_handle.h"
 #include "net/base/upload_bytes_element_reader.h"
+#include "net/cert/x509_util.h"
 #include "net/filter/filter_source_stream.h"
 #include "net/http/http_response_headers.h"
 #include "net/http/http_status_code.h"
@@ -486,19 +488,49 @@ MitmProxy::MitmProxy(std::unique_ptr<ServerSocket> server_socket,
   if (!options.user.empty() || !options.pass.empty())
     listen_user_ =
         "Basic " + base::Base64Encode(options.user + ":" + options.pass);
-
-  CHECK(LoadCert(options.ca_cert, options.ca_key))
-      << "Failed to load certificate";
-
-  base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
-      FROM_HERE,
-      base::BindOnce(&MitmProxy::DoAcceptLoop, weak_ptr_factory_.GetWeakPtr()));
 }
 
 MitmProxy::~MitmProxy() = default;
 
+bool MitmProxy::Start() {
+  SSLServerCredential cred;
+  if (!options_.ca_cert.empty() || !options_.ca_key.empty()) {
+    if (options_.ca_cert.empty() || options_.ca_key.empty()) {
+      LOG(ERROR) << "Set both --ca-cert and --ca-key";
+      return false;
+    }
+    if (!LoadCert(options_.ca_cert, options_.ca_key, cred))
+      return false;
+  } else if (base::PathExists(base::FilePath("ca.crt")) ||
+             base::PathExists(base::FilePath("ca.key"))) {
+    if (!LoadCert("ca.crt", "ca.key", cred))
+      return false;
+  } else {
+    // A single ephemeral leaf for local use. No CA or trust-store changes.
+    auto key = crypto::keypair::PrivateKey::GenerateEcP256();
+    const auto now = base::Time::Now();
+    std::string der;
+    if (!x509_util::CreateSelfSignedCert(
+            key.key(), x509_util::DIGEST_SHA256, "CN=proxy_exit", 1,
+            now - base::Minutes(5), now + base::Days(365), {}, &der))
+      return false;
+    cred.pkey = bssl::UpRef(key.key());
+    cred.cert_chain.push_back(
+        x509_util::CreateCryptoBuffer(base::as_byte_span(der)));
+    LOG(INFO) << "Using a temporary in-memory server certificate";
+  }
+  std::vector<SSLServerCredential> creds;
+  creds.push_back(std::move(cred));
+  ssl_context_ = CreateSSLServerContext(std::move(creds), SSLServerConfig());
+  if (!ssl_context_)
+    return false;
+  DoAcceptLoop();
+  return true;
+}
+
 bool MitmProxy::LoadCert(const std::string& cert_path,
-                         const std::string& key_path) {
+                         const std::string& key_path,
+                         SSLServerCredential& cred) {
   std::string cert_pem, key_pem;
   if (!base::ReadFileToString(base::FilePath(cert_path), &cert_pem)) {
     LOG(ERROR) << "Cannot read cert: " << cert_path;
@@ -526,6 +558,11 @@ bool MitmProxy::LoadCert(const std::string& cert_path,
     X509* x509 = PEM_read_bio_X509(cert_bio.get(), nullptr, nullptr, nullptr);
     if (!x509)
       break;
+    if (chain.empty() && !X509_check_private_key(x509, pkey.get())) {
+      X509_free(x509);
+      LOG(ERROR) << "Private key does not match the server certificate";
+      return false;
+    }
     uint8_t* der = nullptr;
     int der_len = i2d_X509(x509, &der);
     X509_free(x509);
@@ -541,15 +578,8 @@ bool MitmProxy::LoadCert(const std::string& cert_path,
     return false;
   }
 
-  SSLServerConfig ssl_config;
-  SSLServerCredential cred;
   cred.cert_chain = std::move(chain);
   cred.pkey = std::move(pkey);
-  std::vector<SSLServerCredential> creds;
-  creds.push_back(std::move(cred));
-
-  ssl_context_ = CreateSSLServerContext(std::move(creds), ssl_config);
-  LOG(INFO) << "Loaded MITM cert from " << cert_path;
   return true;
 }
 

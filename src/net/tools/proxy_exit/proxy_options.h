@@ -18,12 +18,12 @@ const HttpResponseHeaders* ClientResponseHeaders(const URLRequest& request);
 struct ProxyOptions {
   ProxyOptions();
   ~ProxyOptions();
-  std::string addr = "0.0.0.0";
+  std::string addr = "127.0.0.1";
   int port = 8080;
   std::string user;
   std::string pass;
-  std::string ca_cert = "ca.crt";
-  std::string ca_key = "ca.key";
+  std::string ca_cert;
+  std::string ca_key;
   std::string upstream_proxy;
   int max_connections = 2048;
   int max_upstreams = 32;

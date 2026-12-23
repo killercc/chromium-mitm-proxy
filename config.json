@@ -1,7 +1,6 @@
 {
-  "listen": "0.0.0.0:8080",
-  "ca-cert": "server.crt",
-  "ca-key": "server.key",
+  "listen": "127.0.0.1:8080",
   "insecure": false,
-  "max-connections": 2048
+  "max-connections": 2048,
+  "max-upstreams": 32
 }

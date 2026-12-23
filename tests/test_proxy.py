@@ -161,13 +161,16 @@ class ProxyTest(unittest.TestCase):
         cls.http = cls.enterClassContext(server(Origin))
         cls.https = cls.enterClassContext(server(Origin, cls.cert, cls.key))
 
-    def start(self, *options):
+    def start(self, *options, automatic=False, insecure=True):
         self.port = unused_port()
         self.log = self.enterContext(tempfile.TemporaryFile())
+        args = [BINARY, f"--listen={HOST}:{self.port}"]
+        if not automatic:
+            args.extend([f"--ca-cert={self.cert}", f"--ca-key={self.key}"])
+        if insecure:
+            args.append("--insecure")
         self.proc = subprocess.Popen(
-            [BINARY, f"--listen={HOST}:{self.port}", f"--ca-cert={self.cert}",
-             f"--ca-key={self.key}", "--insecure", *options],
-            stdout=self.log, stderr=subprocess.STDOUT,
+            [*args, *options], cwd=self.tmp, stdout=self.log, stderr=subprocess.STDOUT,
         )
         self.addCleanup(self.stop)
         for _ in range(200):
@@ -214,6 +217,32 @@ class ProxyTest(unittest.TestCase):
         conn = self.connect()
         conn.request("GET", self.url(path), headers=headers)
         return conn.getresponse()
+
+    def test_zero_config_certificate(self):
+        self.start(automatic=True)
+        # Only the local client accepts the ephemeral, single-name certificate.
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE
+        conn = http.client.HTTPSConnection(HOST, self.port, timeout=3, context=ctx)
+        self.addCleanup(conn.close)
+        conn.set_tunnel(HOST, self.https.server_port)
+        conn.request("GET", "/ok")
+        self.assertEqual(conn.getresponse().read(), b"/ok")
+        self.assertFalse((Path(self.tmp) / "ca.key").exists())
+        self.assertIn("temporary in-memory", self.logs())
+
+    def test_origin_verification_enabled_by_default(self):
+        self.start(insecure=False)
+        conn = self.connect(tls=True)
+        conn.request("GET", "/")
+        self.assertEqual(conn.getresponse().status, 502)
+
+    def test_incomplete_certificate_configuration(self):
+        for options in [[f"--ca-key={self.key}"], ["--ca-key=missing", "--ca-cert=missing"]]:
+            result = subprocess.run([BINARY, f"--listen={HOST}:{unused_port()}", *options],
+                                    cwd=self.tmp, capture_output=True, timeout=3)
+            self.assertEqual(result.returncode, 1)
 
     def test_split_upload(self):
         self.start()
