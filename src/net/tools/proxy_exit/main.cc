@@ -6,7 +6,7 @@
 // Supports standard proxy protocol: works with curl -x, requests proxies={},
 // etc.
 
-#include <cstdlib>
+#include <algorithm>
 #include <iostream>
 #include <memory>
 #include <string>
@@ -24,6 +24,7 @@
 #include "base/task/single_thread_task_executor.h"
 #include "base/task/thread_pool/thread_pool_instance.h"
 #include "base/values.h"
+#include "net/base/url_util.h"
 #include "net/http/http_network_session.h"
 #include "net/log/file_net_log_observer.h"
 #include "net/log/net_log.h"
@@ -48,6 +49,86 @@ namespace {
 constexpr int kListenBackLog = 512;
 constexpr net::NetworkTrafficAnnotationTag kTrafficAnnotation =
     net::DefineNetworkTrafficAnnotation("proxy_exit", "");
+
+bool SetOption(net::ProxyOptions& config,
+               std::string_view key,
+               const base::Value& value,
+               bool from_cli) {
+  if (key == "insecure") {
+    if (from_cli && value.GetString().empty())
+      config.insecure = true;
+    else if (value.is_bool())
+      config.insecure = value.GetBool();
+    else
+      return false;
+    return true;
+  }
+  auto number = [&](int& out, int minimum) {
+    if (value.is_int())
+      out = value.GetInt();
+    else if (!from_cli || !base::StringToInt(value.GetString(), &out))
+      return false;
+    return out >= minimum;
+  };
+  if (key == "max-connections")
+    return number(config.max_connections, 1);
+  if (key == "max-upstreams")
+    return number(config.max_upstreams, 0);
+
+  if (!value.is_string())
+    return false;
+  const std::string& v = value.GetString();
+  if (key == "listen")
+    return net::ParseHostAndPort(v, &config.addr, &config.port) &&
+           config.port > 0;
+  if (key == "user")
+    config.user = v;
+  else if (key == "pass")
+    config.pass = v;
+  else if (key == "ca-cert")
+    config.ca_cert = v;
+  else if (key == "ca-key")
+    config.ca_key = v;
+  else if (key == "upstream")
+    config.upstream_proxy = v;
+  else if (key == "net-log")
+    config.net_log_file = v;
+  else if (key == "ssl-key-log-file")
+    config.ssl_key_log_file = v;
+  else if (key == "host-resolver-rules")
+    config.host_resolver_rules = v;
+  else
+    return false;
+  return true;
+}
+
+bool ReadOptions(const base::CommandLine& proc, net::ProxyOptions& config) {
+  const auto args = proc.GetArgs();
+  if (args.size() > 1)
+    return false;
+  if (!args.empty()) {
+    JSONFileValueDeserializer reader{base::FilePath(args.front())};
+    int error;
+    std::string message;
+    auto val = reader.Deserialize(&error, &message);
+    if (!val || !val->is_dict())
+      return false;
+    for (auto [key, value] : val->GetDict()) {
+      if (!SetOption(config, key, value, false)) {
+        std::cerr << "Invalid config field: " << key << std::endl;
+        return false;
+      }
+    }
+  }
+  // Command-line options explicitly override JSON values.
+  for (const auto& [key, value] : proc.GetSwitches()) {
+    if (!SetOption(config, key, base::Value(value), true)) {
+      std::cerr << "Invalid option: --" << key << std::endl;
+      return false;
+    }
+  }
+  return true;
+}
 
 }  // namespace
 
@@ -109,83 +190,11 @@ int main(int argc, char* argv[]) {
   }
 
   net::ProxyOptions config;
-  const auto& args = proc.GetArgs();
-  if (!args.empty()) {
-    base::FilePath config_path(args[0]);
-    JSONFileValueDeserializer reader(config_path);
-    int ec;
-    std::string em;
-    auto val = reader.Deserialize(&ec, &em);
-    if (!val) {
-      std::cerr << em << std::endl;
-      return 1;
-    }
-    if (auto* d = val->GetIfDict()) {
-      if (auto* s = d->FindString("listen")) {
-        auto c = s->rfind(':');
-        if (c != std::string::npos) {
-          config.addr = s->substr(0, c);
-          base::StringToInt(s->substr(c + 1), &config.port);
-        }
-      }
-      if (auto* s = d->FindString("user"))
-        config.user = *s;
-      if (auto* s = d->FindString("pass"))
-        config.pass = *s;
-      if (auto* s = d->FindString("ca-cert"))
-        config.ca_cert = *s;
-      if (auto* s = d->FindString("ca-key"))
-        config.ca_key = *s;
-      if (auto* s = d->FindString("upstream"))
-        config.upstream_proxy = *s;
-      if (auto v = d->FindBool("insecure"))
-        config.insecure = *v;
-      if (auto v = d->FindInt("max-connections"))
-        config.max_connections = *v;
-      if (auto v = d->FindInt("max-upstreams"))
-        config.max_upstreams = *v;
-    }
-  } else {
-    if (proc.HasSwitch("listen")) {
-      auto v = proc.GetSwitchValueASCII("listen");
-      auto c = v.rfind(':');
-      if (c != std::string::npos) {
-        config.addr = v.substr(0, c);
-        base::StringToInt(v.substr(c + 1), &config.port);
-      }
-    }
-    if (proc.HasSwitch("user"))
-      config.user = proc.GetSwitchValueASCII("user");
-    if (proc.HasSwitch("pass"))
-      config.pass = proc.GetSwitchValueASCII("pass");
-    if (proc.HasSwitch("ca-cert"))
-      config.ca_cert = proc.GetSwitchValueASCII("ca-cert");
-    if (proc.HasSwitch("ca-key"))
-      config.ca_key = proc.GetSwitchValueASCII("ca-key");
-    if (proc.HasSwitch("upstream"))
-      config.upstream_proxy = proc.GetSwitchValueASCII("upstream");
-    if (proc.HasSwitch("insecure"))
-      config.insecure = true;
-    if (proc.HasSwitch("max-connections"))
-      base::StringToInt(proc.GetSwitchValueASCII("max-connections"),
-                        &config.max_connections);
-    if (proc.HasSwitch("max-upstreams") &&
-        !base::StringToInt(proc.GetSwitchValueASCII("max-upstreams"),
-                           &config.max_upstreams))
-      return 1;
-    if (proc.HasSwitch("net-log"))
-      config.net_log_file = proc.GetSwitchValueASCII("net-log");
-    if (proc.HasSwitch("ssl-key-log-file"))
-      config.ssl_key_log_file = proc.GetSwitchValueASCII("ssl-key-log-file");
-    if (proc.HasSwitch("host-resolver-rules"))
-      config.host_resolver_rules =
-          proc.GetSwitchValueASCII("host-resolver-rules");
-  }
-
-  if (config.max_upstreams < 0) {
-    std::cerr << "Invalid max-upstreams" << std::endl;
+  if (!ReadOptions(proc, config)) {
+    std::cerr << "Invalid configuration. Run proxy_exit --help." << std::endl;
     return 1;
   }
+
   logging::LoggingSettings ls;
   ls.logging_dest = logging::LOG_TO_SYSTEM_DEBUG_LOG | logging::LOG_TO_STDERR;
   CHECK(logging::InitLogging(ls));
@@ -195,8 +204,10 @@ int main(int argc, char* argv[]) {
         std::make_unique<net::SSLKeyLoggerImpl>(
             base::FilePath::FromUTF8Unsafe(config.ssl_key_log_file)));
 
+  // Chromium enforces a minimum of six for the outbound socket pool.
   net::ClientSocketPoolManager::set_max_sockets_per_proxy_chain(
-      net::HttpNetworkSession::SocketPoolType::kNormal, config.max_connections);
+      net::HttpNetworkSession::SocketPoolType::kNormal,
+      std::max(6, config.max_connections));
   net::ClientSocketPool::set_used_idle_socket_timeout(base::Seconds(60));
 
   net::NetLog* net_log = net::NetLog::Get();

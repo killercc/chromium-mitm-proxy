@@ -41,7 +41,7 @@ class MitmProxy {
       const std::string& upstream);
   void DoAcceptLoop();
   void OnAcceptComplete(int result);
-  void HandleAcceptResult(int result);
+  void RemoveConnection(unsigned int id);
   void OnConnectionClosed(unsigned int id);
   bool LoadCert(const std::string& cert_path, const std::string& key_path);
 

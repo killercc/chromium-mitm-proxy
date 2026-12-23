@@ -501,38 +501,44 @@ base::expected<URLRequestContext*, int> MitmProxy::GetContextForUpstream(
 }
 
 void MitmProxy::DoAcceptLoop() {
+  if (connections_.size() >= static_cast<size_t>(options_.max_connections))
+    return;
   int result = listen_socket_->Accept(
       &accepted_socket_, base::BindOnce(&MitmProxy::OnAcceptComplete,
                                         weak_ptr_factory_.GetWeakPtr()));
   if (result != ERR_IO_PENDING)
-    HandleAcceptResult(result);
+    OnAcceptComplete(result);
 }
 
 void MitmProxy::OnAcceptComplete(int result) {
-  HandleAcceptResult(result);
-}
-
-void MitmProxy::HandleAcceptResult(int result) {
   if (result == OK) {
-    unsigned int id = next_id_++;
-    auto conn = std::make_unique<Connection>(
+    const unsigned int id = next_id_++;
+    connections_[id] = std::make_unique<Connection>(
         id, std::move(accepted_socket_), listen_user_, ssl_context_.get(), this,
         traffic_annotation_,
         base::BindOnce(&MitmProxy::OnConnectionClosed,
                        weak_ptr_factory_.GetWeakPtr()));
-    connections_[id] = std::move(conn);
+    if (connections_.size() >= static_cast<size_t>(options_.max_connections))
+      return;  // Leave the rest in the OS backlog until a slot is released.
   }
-  DoAcceptLoop();
+  // Avoid recursion on synchronous accepts and back off on resource errors.
+  base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
+      FROM_HERE,
+      base::BindOnce(&MitmProxy::DoAcceptLoop, weak_ptr_factory_.GetWeakPtr()),
+      result == OK ? base::TimeDelta() : base::Milliseconds(100));
 }
 
 void MitmProxy::OnConnectionClosed(unsigned int id) {
   base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
-      FROM_HERE, base::BindOnce(
-                     [](base::WeakPtr<MitmProxy> self, unsigned int id) {
-                       if (self)
-                         self->connections_.erase(id);
-                     },
-                     weak_ptr_factory_.GetWeakPtr(), id));
+      FROM_HERE, base::BindOnce(&MitmProxy::RemoveConnection,
+                                weak_ptr_factory_.GetWeakPtr(), id));
+}
+
+void MitmProxy::RemoveConnection(unsigned int id) {
+  bool full =
+      connections_.size() == static_cast<size_t>(options_.max_connections);
+  if (connections_.erase(id) && full)
+    DoAcceptLoop();
 }
 
 }  // namespace net

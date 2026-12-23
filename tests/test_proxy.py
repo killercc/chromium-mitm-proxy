@@ -5,6 +5,8 @@ import contextlib
 import gzip
 import hashlib
 import http.client
+import json
+import select
 import os
 from pathlib import Path
 import socket
@@ -349,6 +351,29 @@ class ProxyTest(unittest.TestCase):
             conn = self.connect()
             conn.request("GET", "http://origin.test/", headers=route(endpoint))
             self.assertEqual(conn.getresponse().read(), str(endpoint.server_port).encode())
+
+    def test_inbound_limit_and_resume(self):
+        config = Path(self.tmp) / "limited.json"
+        config.write_text(json.dumps({"max-connections": 1}))
+        self.start(config)
+        first = self.connect()
+        first.putrequest("POST", self.url("/"))
+        first.putheader("Expect", "100-continue")
+        first.putheader("Content-Length", "1")
+        first.endheaders()
+        self.assertIn(b"100 Continue", first.sock.recv(1024))
+        second = self.connect()
+        second.request("GET", self.url("/queued"))
+        self.assertEqual(select.select([second.sock], [], [], 0.1)[0], [])
+        first.close()
+        self.assertEqual(second.getresponse().read(), b"/queued")
+
+    def test_invalid_limits(self):
+        for opt in ("--max-connections=0", "--max-connections=bad",
+                    "--max-upstreams=-1", "--listen=127.0.0.1:99999"):
+            result = subprocess.run([BINARY, opt], capture_output=True, timeout=3)
+            self.assertEqual(result.returncode, 1)
+            self.assertIn(b"Invalid option", result.stderr)
 
     def test_disable_dynamic_upstreams(self):
         self.start("--max-upstreams=0")
