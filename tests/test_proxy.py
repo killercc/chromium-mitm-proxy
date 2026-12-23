@@ -394,6 +394,53 @@ class ProxyTest(unittest.TestCase):
             self.http.resume.set()
         self.assertEqual(self.get("/alive").read(), b"/alive")
 
+    def test_keep_alive_http_and_https(self):
+        self.start()
+        for tls in (False, True):
+            conn = self.connect(tls)
+            original = conn.sock
+            for path, expected in [("/gzip", BLOCK * 4), ("/second", b"/second")]:
+                conn.request("GET", path if tls else self.url(path))
+                res = conn.getresponse()
+                self.assertEqual(res.read(), expected)
+                self.assertIs(conn.sock, original)
+            conn.request("GET", "/end" if tls else self.url("/end"),
+                         headers={"Connection": "close"})
+            res = conn.getresponse()
+            self.assertEqual(res.read(), b"/end")
+            self.assertTrue(res.will_close)
+
+    def test_pipelining_keeps_message_boundaries(self):
+        self.start()
+        for headers, body in [
+            ("Content-Length: 3", b"abc"),
+            ("Transfer-Encoding: chunked", b"3\r\nabc\r\n0\r\n\r\n"),
+        ]:
+            with self.subTest(headers=headers):
+                conn = self.connect()
+                conn.send(f"POST {self.url('/')} HTTP/1.1\r\nHost: local\r\n{headers}\r\n\r\n".encode()
+                          + body + f"GET {self.url('/next')} HTTP/1.1\r\nHost: local\r\nConnection: close\r\n\r\n".encode())
+                with conn.sock.makefile("rb") as f:
+                    for expected in (hashlib.sha256(b"abc").hexdigest().encode(), b"/next"):
+                        self.assertIn(b"200 OK", f.readline())
+                        h = http.client.parse_headers(f)
+                        self.assertEqual(f.read(int(h["Content-Length"])), expected)
+                    self.assertEqual(f.read(), b"")
+
+    def test_proxy_auth_per_plain_request(self):
+        self.start("--user=test", "--pass=secret")
+        conn = self.connect()
+        conn.request("GET", self.url("/headers"),
+                     headers={"Proxy-Authorization": "Basic dGVzdDpzZWNyZXQ="})
+        res = conn.getresponse()
+        self.assertEqual(res.status, 200)
+        self.assertNotIn(b"Proxy-Authorization", res.read())
+        conn.request("GET", self.url("/"))
+        res = conn.getresponse()
+        self.assertEqual(res.status, 407)
+        self.assertIn("Basic", res.getheader("Proxy-Authenticate"))
+        self.assertTrue(res.read())
+
     def test_idle_deadline(self):
         self.start("--idle-timeout=1")
         conn = self.connect()

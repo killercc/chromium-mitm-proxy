@@ -232,6 +232,12 @@ class MitmProxy::Connection : public URLRequest::Delegate {
   }
 
   void ResetRequest() {
+    url_request_.reset();
+    body_buf_.reset();
+    expected_.reset();
+    received_ = 0;
+    buffer_small_ = headers_sent_ = decoded_ = chunked_ = false;
+    small_body_.clear();
     request_ = ClientRequest();
     head_read_ = false;
     search_from_ = 0;
@@ -329,10 +335,17 @@ class MitmProxy::Connection : public URLRequest::Delegate {
       out += "Content-Length: " + base::NumberToString(*expected_) + "\r\n";
     if (chunked_)
       out += "Transfer-Encoding: chunked\r\n";
-    return out + "Connection: close\r\n\r\n";
+    return out + (request_.keep_alive ? "\r\n" : "Connection: close\r\n\r\n");
   }
 
-  void Finish() { Close(); }
+  void Finish() {
+    if (!request_.keep_alive)
+      return Close();
+    // Reuse only the client transport. Authentication, body framing, upstream
+    // selection and response state are evaluated afresh for each message.
+    ResetRequest();
+    BeginRequest();
+  }
 
   using Next = void (Connection::*)();
 

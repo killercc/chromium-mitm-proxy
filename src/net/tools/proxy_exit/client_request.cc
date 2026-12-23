@@ -65,6 +65,17 @@ int ClientRequest::ParseHead(std::string_view head,
       headers.GetHeaderView("Proxy-Authorization") != auth)
     return 407;
 
+  keep_alive = http11;
+  for (auto name : {"Connection", "Proxy-Connection"}) {
+    if (auto connection = headers.GetHeaderView(name)) {
+      for (auto token :
+           base::SplitStringPiece(*connection, ",", base::TRIM_WHITESPACE,
+                                  base::SPLIT_WANT_NONEMPTY)) {
+        if (base::EqualsCaseInsensitiveASCII(token, "close"))
+          keep_alive = false;
+      }
+    }
+  }
   const auto length = headers.GetHeaderView("Content-Length");
   const auto transfer = headers.GetHeaderView("Transfer-Encoding");
   if (transfer) {

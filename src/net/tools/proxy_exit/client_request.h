@@ -35,6 +35,7 @@ class ClientRequest {
   std::vector<char> body;
   bool expect_continue = false;
   bool http11 = true;
+  bool keep_alive = false;
 
  private:
   size_t length_ = 0;
