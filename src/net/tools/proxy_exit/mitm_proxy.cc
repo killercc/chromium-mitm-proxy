@@ -93,7 +93,9 @@ class MitmProxy::Connection : public URLRequest::Delegate {
   }
 
   void OnReadCompleted(URLRequest* request, int bytes_read) override {
-    if (bytes_read <= 0) {
+    if (bytes_read < 0)
+      return SendError(502);
+    if (bytes_read == 0) {
       SendFullResponse();
       return;
     }

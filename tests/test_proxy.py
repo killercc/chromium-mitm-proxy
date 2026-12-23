@@ -45,7 +45,13 @@ class Origin(BaseHTTPRequestHandler):
         self.reply(hashlib.sha256(body).hexdigest().encode())
 
     def do_GET(self):
-        if self.path == "/gzip":
+        if self.path == "/short":
+            self.send_response(200)
+            self.send_header("Content-Length", "100")
+            self.end_headers()
+            self.wfile.write(b"abc")
+            self.close_connection = True
+        elif self.path == "/gzip":
             self.reply(gzip.compress(BLOCK * 4), Content_Encoding="gzip")
         else:
             self.reply(self.path.encode())
@@ -199,6 +205,10 @@ class ProxyTest(unittest.TestCase):
                 res.begin()
                 self.assertEqual(res.status, code)
                 self.assertTrue(res.read())
+
+    def test_short_response(self):
+        self.start()
+        self.assertEqual(self.get("/short").status, 502)
 
     def test_decoding(self):
         self.start()
