@@ -170,6 +170,7 @@ class MitmProxy::Connection : public URLRequest::Delegate {
   }
 
   void OnTimeout() {
+    ++proxy_->timeouts_;
     // Never interleave an HTTP error with TLS or a partially written reply.
     if (writing_ || headers_sent_ || (tls_socket_ && !is_tls_) ||
         (!head_read_ && input_.empty()))
@@ -185,6 +186,8 @@ class MitmProxy::Connection : public URLRequest::Delegate {
 
   void ReadClient() {
     // Yield between reads. Synchronous socket completions must not recurse.
+    if (!input_.empty() && started_.is_null())
+      started_ = base::TimeTicks::Now();
     if (!head_read_) {
       size_t end = input_.find("\r\n\r\n", search_from_);
       if (end != std::string::npos) {
@@ -278,6 +281,7 @@ class MitmProxy::Connection : public URLRequest::Delegate {
     if (result != OK)
       return Close();
     ResetRequest();
+    started_ = {};
     is_tls_ = true;
     BeginRequest();
   }
@@ -359,7 +363,18 @@ class MitmProxy::Connection : public URLRequest::Delegate {
     return out + (request_.keep_alive ? "\r\n" : "Connection: close\r\n\r\n");
   }
 
+  void RecordRequest(bool failed) {
+    if (started_.is_null())
+      return;
+    ++proxy_->requests_;
+    if (failed)
+      ++proxy_->failures_;
+    proxy_->elapsed_ += base::TimeTicks::Now() - started_;
+    started_ = {};
+  }
+
   void Finish() {
+    RecordRequest(false);
     if (!request_.keep_alive)
       return Close();
     // Reuse only the client transport. Authentication, body framing, upstream
@@ -430,6 +445,7 @@ class MitmProxy::Connection : public URLRequest::Delegate {
   }
 
   void Close() {
+    RecordRequest(true);
     deadline_.Stop();
     idle_.Stop();
     weak_.InvalidateWeakPtrs();
@@ -449,6 +465,7 @@ class MitmProxy::Connection : public URLRequest::Delegate {
   const NetworkTrafficAnnotationTag& traffic_annotation_;
   base::OnceCallback<void(unsigned int)> close_cb_;
 
+  base::TimeTicks started_;
   base::OneShotTimer deadline_;
   base::OneShotTimer idle_;
   bool writing_ = false;
@@ -524,6 +541,9 @@ bool MitmProxy::Start() {
   ssl_context_ = CreateSSLServerContext(std::move(creds), SSLServerConfig());
   if (!ssl_context_)
     return false;
+  if (options_.stats_interval > 0)
+    stats_timer_.Start(FROM_HERE, base::Seconds(options_.stats_interval), this,
+                       &MitmProxy::LogStats);
   DoAcceptLoop();
   return true;
 }
@@ -608,6 +628,16 @@ base::expected<URLRequestContext*, int> MitmProxy::GetContextForUpstream(
   if (!ctx)
     return base::unexpected(400);
   return upstream_contexts_.Put(upstream, std::move(ctx))->second.get();
+}
+
+void MitmProxy::LogStats() {
+  // Report only aggregate counters. Never include URLs, headers or credentials.
+  const double mean_ms = requests_ ? elapsed_.InMillisecondsF() / requests_ : 0;
+  LOG(INFO) << "stats active=" << connections_.size()
+            << " upstreams=" << upstream_contexts_.size()
+            << " upload_bytes=" << upload_bytes_ << " requests=" << requests_
+            << " proxy_errors=" << failures_ << " timeouts=" << timeouts_
+            << " mean_ms=" << mean_ms;
 }
 
 void MitmProxy::DoAcceptLoop() {

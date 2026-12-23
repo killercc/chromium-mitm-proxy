@@ -72,6 +72,8 @@ bool SetOption(net::ProxyOptions& config,
   };
   if (key == "max-connections")
     return number(config.max_connections, 1);
+  if (key == "stats-interval")
+    return number(config.stats_interval, 0);
   if (key == "header-timeout")
     return number(config.header_timeout, 1);
   if (key == "handshake-timeout")
@@ -190,6 +192,8 @@ int main(int argc, char* argv[]) {
            "  --max-connections=N   Max connections (default: 2048)\n"
            "  --max-upstreams=N     Cached dynamic upstreams (32, 0 disables)\n"
            "  --upload-budget-mib=N Aggregate upload buffer limit (64 MiB)\n"
+           "  --stats-interval=N    Log statistics every N seconds (60, 0 "
+           "disables)\n"
            "  --header-timeout=N    Request headers in seconds (15)\n"
            "  --handshake-timeout=N TLS handshake in seconds (10)\n"
            "  --idle-timeout=N      No I/O progress in seconds (30)\n"

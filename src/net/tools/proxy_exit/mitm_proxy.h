@@ -10,6 +10,7 @@
 
 #include "base/containers/lru_cache.h"
 #include "base/memory/weak_ptr.h"
+#include "base/timer/timer.h"
 #include "base/types/expected.h"
 #include "net/socket/ssl_server_socket.h"
 #include "net/traffic_annotation/network_traffic_annotation.h"
@@ -40,6 +41,7 @@ class MitmProxy {
 
   base::expected<URLRequestContext*, int> GetContextForUpstream(
       const std::string& upstream);
+  void LogStats();
   void DoAcceptLoop();
   void OnAcceptComplete(int result);
   void RemoveConnection(unsigned int id);
@@ -63,6 +65,12 @@ class MitmProxy {
   ContextCache upstream_contexts_{ContextCache::NO_AUTO_EVICT};
 
   size_t upload_bytes_ = 0;
+  uint64_t requests_ = 0;
+  uint64_t failures_ = 0;
+  uint64_t timeouts_ = 0;
+  base::TimeDelta elapsed_;
+  base::RepeatingTimer stats_timer_;
+
   unsigned int next_id_ = 0;
   std::unique_ptr<StreamSocket> accepted_socket_;
   std::map<unsigned int, std::unique_ptr<Connection>> connections_;

@@ -478,6 +478,20 @@ class ProxyTest(unittest.TestCase):
         self.assertIn("Basic", res.getheader("Proxy-Authenticate"))
         self.assertTrue(res.read())
 
+    def test_aggregate_stats(self):
+        self.start("--stats-interval=1")
+        self.assertEqual(self.get("/?token=hidden").status, 200)
+        self.assertEqual(self.get("/short").status, 502)
+        until = time.monotonic() + 3
+        while time.monotonic() < until:
+            if "requests=2 proxy_errors=1" in self.logs():
+                break
+            time.sleep(0.05)
+        summary = self.logs()
+        self.assertIn("requests=2 proxy_errors=1", summary)
+        self.assertIn("mean_ms=", summary)
+        self.assertNotIn("token=hidden", summary)
+
     def test_idle_deadline(self):
         self.start("--idle-timeout=1")
         conn = self.connect()

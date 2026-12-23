@@ -28,6 +28,7 @@ struct ProxyOptions {
   int max_connections = 2048;
   int max_upstreams = 32;
   int upload_budget_mib = 64;
+  int stats_interval = 60;
   int header_timeout = 15;
   int handshake_timeout = 10;
   int idle_timeout = 30;
