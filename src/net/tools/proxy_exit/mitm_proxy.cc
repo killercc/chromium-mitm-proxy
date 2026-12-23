@@ -3,7 +3,8 @@
 
 #include "net/tools/proxy_exit/mitm_proxy.h"
 
-#include <cstring>
+#include <optional>
+#include <set>
 #include <utility>
 
 #include "base/base64.h"
@@ -11,6 +12,7 @@
 #include "base/functional/bind.h"
 #include "base/logging.h"
 #include "base/strings/string_number_conversions.h"
+#include "base/strings/string_split.h"
 #include "base/strings/string_util.h"
 #include "base/strings/stringprintf.h"
 #include "base/strings/utf_string_conversions.h"
@@ -23,6 +25,7 @@
 #include "net/base/upload_bytes_element_reader.h"
 #include "net/cert/cert_verifier.h"
 #include "net/cert_net/cert_net_fetcher_url_request.h"
+#include "net/filter/filter_source_stream.h"
 #include "net/http/http_auth.h"
 #include "net/http/http_auth_cache.h"
 #include "net/http/http_network_session.h"
@@ -49,7 +52,7 @@
 namespace net {
 
 namespace {
-constexpr int kReadBufSize = 64 * 1024;
+constexpr int kReadBufSize = 32 * 1024;
 constexpr int kClientReadSize = 16 * 1024;
 }  // namespace
 
@@ -88,19 +91,65 @@ class MitmProxy::Connection : public URLRequest::Delegate {
       SendError(502);
       return;
     }
-    response_body_.clear();
-    BufferBody();
+    const auto* h = request->response_headers();
+    if (!h)
+      return SendError(502);
+    const int status = h->response_code();
+    const bool no_body = request_.method == "HEAD" || status == 204 ||
+                         status == 304 || status == 205;
+    decoded_ =
+        !no_body && !FilterSourceStream::GetContentEncodingTypes(*h).empty();
+    if (!decoded_ && !h->HasHeader("Transfer-Encoding") && status != 204) {
+      if (auto length = h->GetContentLength())
+        expected_ = length->InBytes();
+    }
+    if (no_body)
+      return Write(ResponseHead(), &Connection::Finish);
+
+    // Keep small, known-size replies until EOF so a failed read can still
+    // become a 502. Larger and open-ended replies are streamed with
+    // backpressure.
+    buffer_small_ = expected_ && *expected_ <= kReadBufSize;
+    chunked_ = !expected_ && request_.http11;
+    body_buf_ = base::MakeRefCounted<IOBufferWithSize>(kReadBufSize);
+    ReadResponse();
   }
 
   void OnReadCompleted(URLRequest* request, int bytes_read) override {
-    if (bytes_read < 0)
-      return SendError(502);
-    if (bytes_read == 0) {
-      SendFullResponse();
-      return;
+    if (bytes_read < 0 ||
+        (bytes_read == 0 && expected_ && received_ != *expected_))
+      return FailResponse();
+    if (!bytes_read) {
+      std::string tail;
+      if (!headers_sent_)
+        tail = ResponseHead() + small_body_;
+      if (chunked_)
+        tail += "0\r\n\r\n";
+      if (tail.empty())
+        return Finish();
+      return Write(std::move(tail), &Connection::Finish);
     }
-    response_body_.append(body_buf_->data(), bytes_read);
-    BufferBody();
+
+    received_ += bytes_read;
+    if (expected_ && received_ > *expected_)
+      return FailResponse();
+    if (buffer_small_) {
+      small_body_.append(body_buf_->data(), bytes_read);
+      return Post(&Connection::ReadResponse);
+    }
+
+    std::string block;
+    if (!headers_sent_) {
+      block = ResponseHead();
+      headers_sent_ = true;
+    }
+    if (chunked_)
+      block += base::StringPrintf("%x\r\n", static_cast<unsigned>(bytes_read));
+    block.append(body_buf_->data(), bytes_read);
+    if (chunked_)
+      block += "\r\n";
+    // Never queue another origin read until this whole block drains.
+    Write(std::move(block), &Connection::ReadResponse);
   }
 
  private:
@@ -210,39 +259,57 @@ class MitmProxy::Connection : public URLRequest::Delegate {
     url_request_->Start();
   }
 
-  void BufferBody() {
-    body_buf_ = base::MakeRefCounted<IOBufferWithSize>(kReadBufSize);
-    int rv = url_request_->Read(body_buf_.get(), kReadBufSize);
-    if (rv == ERR_IO_PENDING)
-      return;
-    OnReadCompleted(url_request_.get(), rv);
+  void ReadResponse() {
+    int rv = url_request_->Read(body_buf_.get(), body_buf_->size());
+    if (rv != ERR_IO_PENDING)
+      OnReadCompleted(url_request_.get(), rv);
   }
 
-  void SendFullResponse() {
-    const auto* h = url_request_->response_headers();
-    if (!h) {
-      SendError(502);
-      return;
-    }
+  void FailResponse() {
+    // Once the status line has gone out, leave Content-Length unsatisfied or
+    // omit the terminating zero chunk. A second status line would corrupt data.
+    if (headers_sent_)
+      return Close();
+    SendError(502);
+  }
 
-    std::string out = h->GetStatusLine() + "\r\n";
+  std::string ResponseHead() const {
+    const auto* h = url_request_->response_headers();
+    std::set<std::string> omit = {"connection",
+                                  "content-length",
+                                  "keep-alive",
+                                  "proxy-authenticate",
+                                  "proxy-authorization",
+                                  "proxy-connection",
+                                  "te",
+                                  "trailer",
+                                  "transfer-encoding",
+                                  "upgrade"};
+    if (decoded_)
+      omit.insert("content-encoding");
+    if (auto connection = h->GetNormalizedHeader("Connection")) {
+      for (auto token :
+           base::SplitStringPiece(*connection, ",", base::TRIM_WHITESPACE,
+                                  base::SPLIT_WANT_NONEMPTY))
+        omit.insert(base::ToLowerASCII(token));
+    }
+    std::string out = request_.http11 ? "HTTP/1.1 " : "HTTP/1.0 ";
+    out += base::NumberToString(h->response_code()) + " " + h->GetStatusText() +
+           "\r\n";
     size_t iter = 0;
     std::string name, value;
     while (h->EnumerateHeaderLines(&iter, &name, &value)) {
-      if (base::EqualsCaseInsensitiveASCII(name, "Transfer-Encoding") ||
-          base::EqualsCaseInsensitiveASCII(name, "Connection") ||
-          base::EqualsCaseInsensitiveASCII(name, "Content-Length") ||
-          base::EqualsCaseInsensitiveASCII(name, "Content-Encoding"))
-        continue;
-      out += name + ": " + value + "\r\n";
+      if (!omit.contains(base::ToLowerASCII(name)))
+        out += name + ": " + value + "\r\n";
     }
-    out += "Content-Length: " + base::NumberToString(response_body_.size()) +
-           "\r\n";
-    out += "Connection: close\r\n\r\n";
-    out += response_body_;
-
-    Write(std::move(out), &Connection::Close);
+    if (expected_)
+      out += "Content-Length: " + base::NumberToString(*expected_) + "\r\n";
+    if (chunked_)
+      out += "Transfer-Encoding: chunked\r\n";
+    return out + "Connection: close\r\n\r\n";
   }
+
+  void Finish() { Close(); }
 
   using Next = void (Connection::*)();
 
@@ -320,7 +387,13 @@ class MitmProxy::Connection : public URLRequest::Delegate {
   bool head_read_ = false;
   std::string connect_host_;
   bool is_tls_ = false;
-  std::string response_body_;
+  std::optional<uint64_t> expected_;
+  uint64_t received_ = 0;
+  bool buffer_small_ = false;
+  bool headers_sent_ = false;
+  bool decoded_ = false;
+  bool chunked_ = false;
+  std::string small_body_;
 
   std::unique_ptr<SSLServerSocket> tls_socket_;
   std::unique_ptr<URLRequest> url_request_;

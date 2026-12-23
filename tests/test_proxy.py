@@ -51,6 +51,29 @@ class Origin(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(b"abc")
             self.close_connection = True
+        elif self.path == "/long-short":
+            self.send_response(200)
+            self.send_header("Content-Length", str(2 * len(BLOCK)))
+            self.end_headers()
+            self.wfile.write(BLOCK)
+            self.close_connection = True
+        elif self.path == "/stream":
+            self.send_response(200)
+            self.send_header("Content-Length", str(16 * 1024 * 1024))
+            self.end_headers()
+            self.wfile.write(BLOCK)
+            # The proxy must deliver the first bytes before we finish the body.
+            if not self.server.resume.wait(4):
+                self.close_connection = True
+                return
+            for _ in range(255):
+                self.wfile.write(BLOCK)
+        elif self.path == "/bad-chunks":
+            self.send_response(200)
+            self.send_header("Transfer-Encoding", "chunked")
+            self.end_headers()
+            self.wfile.write(b"3\r\nabc\r\n")
+            self.close_connection = True
         elif self.path == "/gzip":
             self.reply(gzip.compress(BLOCK * 4), Content_Encoding="gzip")
         else:
@@ -209,6 +232,44 @@ class ProxyTest(unittest.TestCase):
     def test_short_response(self):
         self.start()
         self.assertEqual(self.get("/short").status, 502)
+
+    def test_interrupted_stream(self):
+        self.start()
+        res = self.get("/long-short")
+        self.assertEqual(res.status, 200)
+        with self.assertRaises(http.client.IncompleteRead):
+            res.read()
+
+    def test_stream_response(self):
+        self.start()
+        self.http.resume.clear()
+        try:
+            res = self.get("/stream")
+            self.assertEqual(res.read(1024), BLOCK[:1024])
+        finally:
+            self.http.resume.set()
+        digest = hashlib.sha256(BLOCK[:1024])
+        while piece := res.read(65536):
+            digest.update(piece)
+        expected = hashlib.sha256()
+        for _ in range(256):
+            expected.update(BLOCK)
+        self.assertEqual(digest.digest(), expected.digest())
+
+    def test_interrupted_chunked(self):
+        self.start()
+        res = self.get("/bad-chunks")
+        self.assertTrue(res.chunked)
+        with self.assertRaises(http.client.IncompleteRead):
+            res.read()
+
+    def test_head(self):
+        self.start()
+        conn = self.connect()
+        conn.request("HEAD", self.url("/hello"))
+        res = conn.getresponse()
+        self.assertEqual(res.getheader("Content-Length"), "6")
+        self.assertEqual(res.read(), b"")
 
     def test_decoding(self):
         self.start()
