@@ -76,6 +76,7 @@ echo "[4/5] Build..."
 
 echo "[5/5] Strip..."
 third_party/llvm-build/Release+Asserts/bin/llvm-strip -o "$SCRIPT_DIR/proxy_exit" out/Release/proxy_exit
+install -m 0755 "$SCRIPT_DIR/proxy_exit" "$SCRIPT_DIR/deploy/proxy_exit"
 
 echo ""
 echo "Built: ${SCRIPT_DIR}/proxy_exit ($(du -h "${SCRIPT_DIR}/proxy_exit" | cut -f1))"

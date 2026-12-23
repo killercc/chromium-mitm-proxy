@@ -1,0 +1,16 @@
+# Optional PEM pair. Ensure the container user (UID 65532) can read both files.
+services:
+  proxy:
+    volumes:
+      - type: bind
+        source: ./server.crt
+        target: /app/ca.crt
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./server.key
+        target: /app/ca.key
+        read_only: true
+        bind:
+          create_host_path: false

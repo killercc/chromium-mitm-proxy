@@ -2,21 +2,18 @@ services:
   proxy:
     build: .
     command:
-      - "--ca-cert=/app/server.crt"
-      - "--ca-key=/app/server.key"
-      - "--insecure"
       - "--listen=0.0.0.0:8080"
       - "--user=${PROXY_USER:-}"
       - "--pass=${PROXY_PASS:-}"
       - "--upstream=${PROXY_UPSTREAM:-}"
-      - "--max-connections=${MAX_CONN:-2048}"
+      - "--max-connections=${MAX_CONN:-256}"
+      - "--max-upstreams=${MAX_UPSTREAMS:-16}"
+      - "--upload-budget-mib=${UPLOAD_BUDGET_MIB:-32}"
     ports:
-      - "${LB_PORT:-8080}:8080"
-    volumes:
-      - ./server.crt:/app/server.crt:ro
-      - ./server.key:/app/server.key:ro
+      - "${BIND_IP:-127.0.0.1}:${LB_PORT:-8080}:8080"
+    read_only: true
+    init: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
     restart: unless-stopped
-    deploy:
-      resources:
-        limits:
-          memory: 64M
+    mem_limit: ${MEM_LIMIT:-256m}

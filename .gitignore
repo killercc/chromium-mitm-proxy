@@ -16,3 +16,8 @@
 # OS
 .DS_Store
 Thumbs.db
+
+# Local deployment settings and build cache
+/deploy/.env
+/naiveproxy/
+__pycache__/
