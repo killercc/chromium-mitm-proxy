@@ -1,5 +1,7 @@
 executable("proxy_exit") {
   sources = [
+    "client_request.cc",
+    "client_request.h",
     "main.cc",
     "mitm_proxy.cc",
     "mitm_proxy.h",

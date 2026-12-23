@@ -25,6 +25,7 @@ jobs:
           restore-keys: |
             linux-x64-${{ hashFiles('NAIVEPROXY_REV', 'build.sh') }}-
       - run: ./build.sh
+      - run: python3 tests/test_proxy.py
       - uses: actions/upload-artifact@v4
         with:
           name: proxy_exit-linux-x64

@@ -1,0 +1,211 @@
+"""End-to-end checks against a locally built proxy and loopback-only origins."""
+
+import contextlib
+import gzip
+import hashlib
+import http.client
+import os
+from pathlib import Path
+import socket
+import ssl
+import subprocess
+import tempfile
+import threading
+import time
+import unittest
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+HOST = "127.0.0.1"
+BINARY = Path(os.environ.get("PROXY_EXIT", "./proxy_exit")).resolve()
+BLOCK = bytes(range(256)) * 256
+
+
+class Origin(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, *args):
+        pass
+
+    def handle(self):
+        self.connection.settimeout(5)
+        with contextlib.suppress(ConnectionError, TimeoutError, ssl.SSLError):
+            super().handle()
+
+    def reply(self, body, code=200, **headers):
+        self.send_response(code)
+        for key, value in headers.items():
+            self.send_header(key.replace("_", "-"), value)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(body)
+
+    def do_POST(self):
+        body = self.rfile.read(int(self.headers.get("Content-Length", "0")))
+        self.reply(hashlib.sha256(body).hexdigest().encode())
+
+    def do_GET(self):
+        if self.path == "/gzip":
+            self.reply(gzip.compress(BLOCK * 4), Content_Encoding="gzip")
+        else:
+            self.reply(self.path.encode())
+
+    do_HEAD = do_GET
+
+
+@contextlib.contextmanager
+def server(handler, cert=None, key=None):
+    with ThreadingHTTPServer((HOST, 0), handler) as srv:
+        srv.resume = threading.Event()
+        if cert:
+            ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            ctx.load_cert_chain(cert, key)
+            srv.socket = ctx.wrap_socket(srv.socket, server_side=True)
+        thread = threading.Thread(target=srv.serve_forever, args=(0.05,), daemon=True)
+        thread.start()
+        try:
+            yield srv
+        finally:
+            srv.resume.set()
+            srv.shutdown()
+            thread.join()
+
+
+def unused_port():
+    with socket.socket() as sock:
+        sock.bind((HOST, 0))
+        return sock.getsockname()[1]
+
+
+class ProxyTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = cls.enterClassContext(tempfile.TemporaryDirectory())
+        cls.cert = Path(cls.tmp) / "server.crt"
+        cls.key = Path(cls.tmp) / "server.key"
+        subprocess.run(
+            ["openssl", "req", "-new", "-newkey", "rsa:2048", "-nodes",
+             "-x509", "-days", "1", "-subj", "/CN=localhost",
+             "-addext", "subjectAltName=IP:127.0.0.1",
+             "-keyout", cls.key, "-out", cls.cert],
+            check=True, stderr=subprocess.PIPE,
+        )
+        cls.http = cls.enterClassContext(server(Origin))
+        cls.https = cls.enterClassContext(server(Origin, cls.cert, cls.key))
+
+    def start(self, *options):
+        self.port = unused_port()
+        self.log = self.enterContext(tempfile.TemporaryFile())
+        self.proc = subprocess.Popen(
+            [BINARY, f"--listen={HOST}:{self.port}", f"--ca-cert={self.cert}",
+             f"--ca-key={self.key}", "--insecure", *options],
+            stdout=self.log, stderr=subprocess.STDOUT,
+        )
+        self.addCleanup(self.stop)
+        for _ in range(200):
+            if self.proc.poll() is not None:
+                self.fail(self.logs())
+            try:
+                with socket.create_connection((HOST, self.port), timeout=0.2):
+                    return
+            except OSError:
+                time.sleep(0.02)
+        self.fail("proxy never listened: " + self.logs())
+
+    def logs(self):
+        return os.pread(self.log.fileno(), 65536, 0).decode(errors="replace")
+
+    def stop(self):
+        rc = self.proc.poll()
+        if rc is None:
+            self.proc.terminate()
+            try:
+                self.proc.wait(5)
+            except subprocess.TimeoutExpired:
+                self.proc.kill()
+                self.proc.wait()
+                self.fail("proxy failed to stop")
+        else:
+            self.fail(f"proxy exited unexpectedly ({rc}): {self.logs()}")
+
+    def connect(self, tls=False):
+        if tls:
+            context = ssl.create_default_context(cafile=str(self.cert))
+            conn = http.client.HTTPSConnection(HOST, self.port, timeout=3, context=context)
+            conn.set_tunnel(HOST, self.https.server_port)
+        else:
+            conn = http.client.HTTPConnection(HOST, self.port, timeout=3)
+        self.addCleanup(conn.close)
+        conn.connect()
+        return conn
+
+    def url(self, path):
+        return f"http://{HOST}:{self.http.server_port}{path}"
+
+    def get(self, path, **headers):
+        conn = self.connect()
+        conn.request("GET", self.url(path), headers=headers)
+        return conn.getresponse()
+
+    def test_split_upload(self):
+        self.start()
+        for tls in (False, True):
+            for size in (32, 131072):
+                with self.subTest(tls=tls, size=size):
+                    conn = self.connect(tls)
+                    body = (BLOCK * 2)[:size]
+                    conn.putrequest("POST", "/echo" if tls else self.url("/echo"))
+                    conn.putheader("Content-Length", str(size))
+                    conn.endheaders()
+                    time.sleep(0.03)
+                    for offset in range(0, size, 1021):
+                        conn.send(body[offset:offset + 1021])
+                    res = conn.getresponse()
+                    self.assertEqual(res.status, 200)
+                    self.assertEqual(res.read(), hashlib.sha256(body).hexdigest().encode())
+
+    def test_chunked_upload(self):
+        self.start()
+        conn = self.connect()
+        conn.request("POST", self.url("/echo"), [b"one", BLOCK, b"last"], encode_chunked=True)
+        res = conn.getresponse()
+        self.assertEqual(res.status, 200)
+        self.assertEqual(res.read(), hashlib.sha256(b"one" + BLOCK + b"last").hexdigest().encode())
+
+    def test_expect_continue(self):
+        self.start()
+        conn = self.connect()
+        conn.putrequest("POST", self.url("/echo"))
+        conn.putheader("Expect", "100-continue")
+        conn.putheader("Content-Length", "3")
+        conn.endheaders()
+        self.assertEqual(conn.sock.recv(1024), b"HTTP/1.1 100 Continue\r\n\r\n")
+        conn.send(b"abc")
+        self.assertEqual(conn.getresponse().read(), hashlib.sha256(b"abc").hexdigest().encode())
+
+    def test_bad_framing(self):
+        self.start()
+        for headers, code in [
+            ("Content-Length: -1", 400),
+            ("Content-Length: 1\r\nContent-Length: 2", 400),
+            ("Transfer-Encoding: chunked\r\nContent-Length: 2", 400),
+            ("Content-Length: 99999999999", 413),
+            ("Expect: unknown", 417),
+        ]:
+            with self.subTest(headers=headers):
+                conn = self.connect()
+                conn.send(f"POST {self.url('/')} HTTP/1.1\r\nHost: local\r\n{headers}\r\n\r\n".encode())
+                res = http.client.HTTPResponse(conn.sock)
+                res.begin()
+                self.assertEqual(res.status, code)
+                self.assertTrue(res.read())
+
+    def test_decoding(self):
+        self.start()
+        res = self.get("/gzip")
+        self.assertIsNone(res.getheader("Content-Encoding"))
+        self.assertEqual(res.read(), BLOCK * 4)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
