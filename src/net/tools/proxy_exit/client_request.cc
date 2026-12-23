@@ -112,7 +112,7 @@ bool ClientRequest::complete() const {
   return decoder_ ? decoder_->reached_eof() : body.size() == length_;
 }
 
-int ClientRequest::ReadBody(std::string& input) {
+int ClientRequest::ReadBody(std::string& input, size_t budget) {
   size_t count;
   if (decoder_) {
     int decoded = decoder_->FilterBuf(base::as_writable_byte_span(input));
@@ -125,6 +125,16 @@ int ClientRequest::ReadBody(std::string& input) {
     input.resize(count + decoder_->bytes_after_eof());
   } else {
     count = std::min(input.size(), length_ - body.size());
+  }
+  const size_t needed = body.size() + count;
+  if (needed > budget)
+    return 503;
+  if (needed > body.capacity()) {
+    // Bound the allocation, including unused vector capacity. Known lengths
+    // need at most one allocation. Chunked requests grow as data arrives.
+    size_t capacity =
+        decoder_ ? std::max(needed, body.capacity() * 2) : length_;
+    body.reserve(std::min({capacity, budget, kMaxBodySize}));
   }
   body.insert(body.end(), input.begin(), input.begin() + count);
   input.erase(0, count);

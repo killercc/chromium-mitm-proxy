@@ -27,6 +27,7 @@ struct ProxyOptions {
   std::string upstream_proxy;
   int max_connections = 2048;
   int max_upstreams = 32;
+  int upload_budget_mib = 64;
   int header_timeout = 15;
   int handshake_timeout = 10;
   int idle_timeout = 30;

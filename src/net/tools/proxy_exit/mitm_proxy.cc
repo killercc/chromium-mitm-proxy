@@ -212,8 +212,15 @@ class MitmProxy::Connection : public URLRequest::Delegate {
       }
     }
     if (head_read_) {
-      if (int error = request_.ReadBody(input_))
+      const size_t limit =
+          static_cast<size_t>(proxy_->options_.upload_budget_mib) << 20;
+      const size_t available = limit - proxy_->upload_bytes_ + reserved_;
+      if (int error = request_.ReadBody(input_, available))
         return SendError(error);
+      // UploadOwnedBytesElementReader takes this backing allocation. Charge
+      // it to the request until the URLRequest is destroyed.
+      proxy_->upload_bytes_ += request_.body.capacity() - reserved_;
+      reserved_ = request_.body.capacity();
       if (request_.complete())
         return DoForward();
     }
@@ -237,8 +244,14 @@ class MitmProxy::Connection : public URLRequest::Delegate {
     Post(&Connection::ReadClient);
   }
 
-  void ResetRequest() {
+  void ReleaseUpload() {
     url_request_.reset();
+    std::vector<char>().swap(request_.body);
+    proxy_->upload_bytes_ -= std::exchange(reserved_, 0);
+  }
+
+  void ResetRequest() {
+    ReleaseUpload();
     body_buf_.reset();
     expected_.reset();
     received_ = 0;
@@ -403,7 +416,7 @@ class MitmProxy::Connection : public URLRequest::Delegate {
     deadline_.Stop();
     Progress();
     headers_sent_ = true;
-    url_request_.reset();
+    ReleaseUpload();
     std::string status = base::NumberToString(code) + " " +
                          std::string(GetHttpReasonPhrase(code));
     std::string response = "HTTP/1.1 " + status + "\r\nConnection: close\r\n";
@@ -418,7 +431,7 @@ class MitmProxy::Connection : public URLRequest::Delegate {
     deadline_.Stop();
     idle_.Stop();
     weak_.InvalidateWeakPtrs();
-    url_request_.reset();
+    ReleaseUpload();
     tls_socket_.reset();
     if (client_socket_)
       client_socket_->Disconnect();
@@ -437,6 +450,7 @@ class MitmProxy::Connection : public URLRequest::Delegate {
   base::OneShotTimer deadline_;
   base::OneShotTimer idle_;
   bool writing_ = false;
+  size_t reserved_ = 0;
   ClientRequest request_;
   std::string input_;
   size_t search_from_ = 0;

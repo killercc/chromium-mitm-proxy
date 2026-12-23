@@ -25,7 +25,7 @@ class ClientRequest {
 
   // Return zero on success, otherwise an HTTP error status.
   int ParseHead(std::string_view head, bool tls, std::string_view auth);
-  int ReadBody(std::string& input);
+  int ReadBody(std::string& input, size_t budget);
   bool complete() const;
   void StripProxyHeaders();
 

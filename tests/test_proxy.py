@@ -45,6 +45,9 @@ class Origin(BaseHTTPRequestHandler):
 
     def do_POST(self):
         body = self.rfile.read(int(self.headers.get("Content-Length", "0")))
+        if self.path == "/hold-post":
+            self.server.entered.set()
+            self.server.resume.wait(4)
         self.reply(hashlib.sha256(body).hexdigest().encode())
 
     def do_GET(self):
@@ -453,6 +456,23 @@ class ProxyTest(unittest.TestCase):
         conn.putheader("Content-Length", "123")
         conn.endheaders(b"x")
         self.assertEqual(conn.getresponse().status, 408)
+
+    def test_aggregate_upload_budget_and_release(self):
+        self.start("--upload-budget-mib=1")
+        self.http.entered.clear()
+        self.http.resume.clear()
+        first = self.connect()
+        try:
+            first.request("POST", self.url("/hold-post"), BLOCK * 16)
+            self.assertTrue(self.http.entered.wait(2))
+            other = self.connect()
+            other.request("POST", self.url("/"), b"abc")
+            self.assertEqual(other.getresponse().status, 503)
+        finally:
+            self.http.resume.set()
+        self.assertEqual(first.getresponse().read(), hashlib.sha256(BLOCK * 16).hexdigest().encode())
+        first.request("POST", self.url("/"), b"abc")
+        self.assertEqual(first.getresponse().read(), hashlib.sha256(b"abc").hexdigest().encode())
 
     def test_invalid_limits(self):
         for opt in ("--max-connections=0", "--max-connections=bad",

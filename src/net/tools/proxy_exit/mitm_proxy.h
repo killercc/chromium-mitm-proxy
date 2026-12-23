@@ -59,6 +59,7 @@ class MitmProxy {
       base::LRUCache<std::string, std::unique_ptr<URLRequestContext>>;
   ContextCache upstream_contexts_{ContextCache::NO_AUTO_EVICT};
 
+  size_t upload_bytes_ = 0;
   unsigned int next_id_ = 0;
   std::unique_ptr<StreamSocket> accepted_socket_;
   std::map<unsigned int, std::unique_ptr<Connection>> connections_;

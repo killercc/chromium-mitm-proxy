@@ -80,6 +80,8 @@ bool SetOption(net::ProxyOptions& config,
     return number(config.idle_timeout, 1);
   if (key == "request-timeout")
     return number(config.request_timeout, 1);
+  if (key == "upload-budget-mib")
+    return number(config.upload_budget_mib, 1);
   if (key == "max-upstreams")
     return number(config.max_upstreams, 0);
 
@@ -187,6 +189,7 @@ int main(int argc, char* argv[]) {
            "  --upstream=URL        Upstream proxy\n"
            "  --max-connections=N   Max connections (default: 2048)\n"
            "  --max-upstreams=N     Cached dynamic upstreams (32, 0 disables)\n"
+           "  --upload-budget-mib=N Aggregate upload buffer limit (64 MiB)\n"
            "  --header-timeout=N    Request headers in seconds (15)\n"
            "  --handshake-timeout=N TLS handshake in seconds (10)\n"
            "  --idle-timeout=N      No I/O progress in seconds (30)\n"
