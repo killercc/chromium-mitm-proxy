@@ -5,8 +5,8 @@
 ## 快速开始
 
 ```sh
-curl -fL https://github.com/killercc/chromium-mitm-proxy/releases/latest/download/proxy_exit -o proxy_exit &&
-chmod +x proxy_exit && ./proxy_exit
+curl -fL https://github.com/killercc/chromium-mitm-proxy/releases/latest/download/cmitm -o cmitm &&
+chmod +x cmitm && ./cmitm
 ```
 
 另开终端，通过本地代理发送请求。
@@ -19,7 +19,7 @@ curl --noproxy '' -kx http://127.0.0.1:8080 https://example.com/
 
 ## 与 mitmdump 对比
 
-| | proxy_exit | [mitmdump 12.3.2](https://docs.mitmproxy.org/stable/overview/installation/) |
+| | cmitm | [mitmdump 12.3.2](https://docs.mitmproxy.org/stable/overview/installation/) |
 |---|---|---|
 | 本地 HTTP GET | 8,456 次/秒 | 2,240 次/秒 |
 | Linux x86-64 可执行文件 | 10.35 MiB | 31.87 MiB |

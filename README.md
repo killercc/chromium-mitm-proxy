@@ -5,8 +5,8 @@
 ## Quick start
 
 ```sh
-curl -fL https://github.com/killercc/chromium-mitm-proxy/releases/latest/download/proxy_exit -o proxy_exit &&
-chmod +x proxy_exit && ./proxy_exit
+curl -fL https://github.com/killercc/chromium-mitm-proxy/releases/latest/download/cmitm -o cmitm &&
+chmod +x cmitm && ./cmitm
 ```
 
 In another terminal, try a request through the local proxy.
@@ -19,7 +19,7 @@ The proxy reads HTTPS traffic. Use it only with permission. For this local demo,
 
 ## Compared with mitmdump
 
-| | proxy_exit | [mitmdump 12.3.2](https://docs.mitmproxy.org/stable/overview/installation/) |
+| | cmitm | [mitmdump 12.3.2](https://docs.mitmproxy.org/stable/overview/installation/) |
 |---|---|---|
 | Local HTTP GET | 8,456 requests/s | 2,240 requests/s |
 | Linux x86-64 executable | 10.35 MiB | 31.87 MiB |

@@ -1,7 +1,7 @@
 // Copyright 2026 Chromium MITM Proxy authors. All rights reserved.
 
-#ifndef NET_TOOLS_PROXY_EXIT_PROXY_OPTIONS_H_
-#define NET_TOOLS_PROXY_EXIT_PROXY_OPTIONS_H_
+#ifndef NET_TOOLS_CMITM_PROXY_OPTIONS_H_
+#define NET_TOOLS_CMITM_PROXY_OPTIONS_H_
 
 #include <memory>
 #include <string>
@@ -45,4 +45,4 @@ struct ProxyOptions {
 };
 
 }  // namespace net
-#endif  // NET_TOOLS_PROXY_EXIT_PROXY_OPTIONS_H_
+#endif  // NET_TOOLS_CMITM_PROXY_OPTIONS_H_

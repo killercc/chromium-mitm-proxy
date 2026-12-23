@@ -1,4 +1,4 @@
-name: Build proxy_exit
+name: Build cmitm
 
 on:
   push:
@@ -15,7 +15,7 @@ permissions:
 jobs:
   build:
     concurrency:
-      group: proxy-exit-${{ github.event_name }}-${{ github.ref }}
+      group: cmitm-${{ github.event_name }}-${{ github.ref }}
       cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -28,23 +28,31 @@ jobs:
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: naiveproxy
-          key: linux-x64-${{ hashFiles('NAIVEPROXY_REV', 'build.sh') }}-${{ hashFiles('src/**') }}
+          key: linux-x64-${{ hashFiles('NAIVEPROXY_REV') }}-${{ hashFiles('build.sh', 'patches/**', 'src/**') }}
           restore-keys: |
-            linux-x64-${{ hashFiles('NAIVEPROXY_REV', 'build.sh') }}-
+            linux-x64-${{ hashFiles('NAIVEPROXY_REV') }}-
+            linux-x64-
       - name: Validate deployment options
         run: |
           docker compose -f deploy/docker-compose.yml config --quiet
           docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.certs.yml config --quiet
           docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.lb.yml config --quiet
-      - run: ./build.sh
+      - name: Build cmitm
+        run: |
+          # Reuse older build caches only when the pinned checkout matches.
+          if [[ -d "$NAIVE_DIR" && "$(git -C "$NAIVE_DIR" rev-parse HEAD)" != "$(cat NAIVEPROXY_REV)" ]]; then
+            mv "$NAIVE_DIR" "$RUNNER_TEMP/stale-naiveproxy"
+          fi
+          ./build.sh
+          cmp cmitm deploy/cmitm
       - run: python3 tests/test_proxy.py
-      - run: sha256sum proxy_exit > proxy_exit.sha256
+      - run: sha256sum cmitm > cmitm.sha256
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: proxy_exit-linux-x64
+          name: cmitm-linux-x64
           path: |
-            proxy_exit
-            proxy_exit.sha256
+            cmitm
+            cmitm.sha256
           if-no-files-found: error
 
   release:
@@ -56,11 +64,11 @@ jobs:
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: proxy_exit-linux-x64
+          name: cmitm-linux-x64
       - name: Publish tested binary and checksum
         run: |
-          sha256sum -c proxy_exit.sha256
-          gh release create "$GITHUB_REF_NAME" proxy_exit proxy_exit.sha256 \
+          sha256sum -c cmitm.sha256
+          gh release create "$GITHUB_REF_NAME" cmitm cmitm.sha256 \
             --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes
         env:
           GH_TOKEN: ${{ github.token }}

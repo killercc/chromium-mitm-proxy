@@ -19,7 +19,7 @@ import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 HOST = "127.0.0.1"
-BINARY = Path(os.environ.get("PROXY_EXIT", "./proxy_exit")).resolve()
+BINARY = Path(os.environ.get("CMITM", "./cmitm")).resolve()
 BLOCK = bytes(range(256)) * 256
 
 
@@ -217,6 +217,14 @@ class ProxyTest(unittest.TestCase):
         conn = self.connect()
         conn.request("GET", self.url(path), headers=headers)
         return conn.getresponse()
+
+    def test_cli_name(self):
+        help_text = subprocess.check_output([BINARY, "--help"], text=True, timeout=3)
+        self.assertEqual(help_text.splitlines()[0], "Usage: cmitm [config.json] [OPTIONS]")
+        invalid = subprocess.run([BINARY, "--unknown-option"], capture_output=True,
+                                 text=True, timeout=3)
+        self.assertEqual(invalid.returncode, 1)
+        self.assertIn("Run cmitm --help", invalid.stderr)
 
     def test_zero_config_certificate(self):
         self.start(automatic=True)
@@ -475,7 +483,7 @@ class ProxyTest(unittest.TestCase):
         conn.request("GET", self.url("/"))
         res = conn.getresponse()
         self.assertEqual(res.status, 407)
-        self.assertIn("Basic", res.getheader("Proxy-Authenticate"))
+        self.assertEqual(res.getheader("Proxy-Authenticate"), 'Basic realm="cmitm"')
         self.assertTrue(res.read())
 
     def test_aggregate_stats(self):

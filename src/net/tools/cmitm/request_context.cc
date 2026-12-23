@@ -1,6 +1,6 @@
 // Copyright 2026 Chromium MITM Proxy authors. All rights reserved.
 
-#include "net/tools/proxy_exit/proxy_options.h"
+#include "net/tools/cmitm/proxy_options.h"
 
 #include "base/strings/escape.h"
 #include "base/strings/string_util.h"

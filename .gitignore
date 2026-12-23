@@ -1,6 +1,6 @@
 # Binaries
-/proxy_exit
-/deploy/proxy_exit
+/cmitm
+/deploy/cmitm
 
 # Certificates (runtime generated)
 *.crt

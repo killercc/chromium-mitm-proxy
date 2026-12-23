@@ -4,10 +4,10 @@
 
 ## Running locally
 
-Run `./proxy_exit --help` for all flags. The default listener is `127.0.0.1:8080`. You can pass [config.json](../config.json) and override its values with flags.
+Run `./cmitm --help` for all flags. The default listener is `127.0.0.1:8080`. You can pass [config.json](../config.json) and override its values with flags.
 
 ```sh
-./proxy_exit config.json --listen=127.0.0.1:9090 --max-upstreams=0
+./cmitm config.json --listen=127.0.0.1:9090 --max-upstreams=0
 ```
 
 - **TLS** uses a single server certificate for all destinations. Pass both `--ca-cert=server.crt --ca-key=server.key` for a PEM chain and matching unencrypted key. Otherwise the proxy uses `ca.crt` and `ca.key` in the working directory if present, or generates an in-memory pair at startup. A client that checks hostnames needs a certificate valid for its target. `--insecure` disables upstream verification and is intended only for controlled tests.
@@ -19,7 +19,7 @@ Run `./proxy_exit --help` for all flags. The default listener is `127.0.0.1:8080
 
 ## Docker
 
-Build locally or place the [release binary](https://github.com/killercc/chromium-mitm-proxy/releases/latest/download/proxy_exit) in `deploy/proxy_exit`. Run these commands from the repository root.
+Build locally or place the [release binary](https://github.com/killercc/chromium-mitm-proxy/releases/latest/download/cmitm) in `deploy/cmitm`. Run these commands from the repository root.
 
 ```sh
 cd deploy
@@ -40,12 +40,12 @@ Use the same file flags with `down` to stop the selected configuration.
 
 ## Build and benchmark
 
-Use Linux x86-64, Git, curl and Python 3.11+ with OpenSSL for the tests. `./build.sh` fetches the [pinned NaiveProxy revision](../NAIVEPROXY_REV) into `../naiveproxy` and writes both `./proxy_exit` and `deploy/proxy_exit`. Set `NAIVE_DIR` to an unused path for a separate checkout. Set `JOBS` to limit parallel compilation.
+Use Linux x86-64, Git, curl and Python 3.11+ with OpenSSL for the tests. `./build.sh` fetches the [pinned NaiveProxy revision](../NAIVEPROXY_REV) into `../naiveproxy` and writes both `./cmitm` and `deploy/cmitm`. Set `NAIVE_DIR` to an unused path for a separate checkout. Set `JOBS` to limit parallel compilation.
 
 For the [README comparison](../README.md), run the following with the [standalone mitmdump 12.3.2 binary](https://downloads.mitmproxy.org/12.3.2/mitmproxy-12.3.2-linux-x86_64.tar.gz).
 
 ```sh
-python3 tests/benchmark.py ./proxy_exit /path/to/mitmdump
+python3 tests/benchmark.py ./cmitm /path/to/mitmdump
 ```
 
 Measured on a Ryzen 9 7950X, Linux x86-64, Python 3.12.3. Each round starts fresh processes in alternating order, warms up with 100 GETs, then checks the status, body and connection reuse for 1,000 more GETs. Startup is excluded. Sizes are individual uncompressed executables. Results vary by machine and workload.

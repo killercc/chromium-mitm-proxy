@@ -1,7 +1,7 @@
-// Copyright 2024 chromium_proxy_exit authors. All rights reserved.
+// Copyright 2024 Chromium MITM Proxy authors. All rights reserved.
 // Use of this source code is governed by a BSD-style license.
 
-#include "net/tools/proxy_exit/mitm_proxy.h"
+#include "net/tools/cmitm/mitm_proxy.h"
 
 #include <optional>
 #include <set>
@@ -31,8 +31,8 @@
 #include "net/socket/server_socket.h"
 #include "net/socket/stream_socket.h"
 #include "net/ssl/ssl_server_config.h"
-#include "net/tools/proxy_exit/client_request.h"
-#include "net/tools/proxy_exit/proxy_options.h"
+#include "net/tools/cmitm/client_request.h"
+#include "net/tools/cmitm/proxy_options.h"
 #include "net/url_request/url_request.h"
 #include "net/url_request/url_request_context.h"
 #include "third_party/boringssl/src/include/openssl/bio.h"
@@ -438,7 +438,7 @@ class MitmProxy::Connection : public URLRequest::Delegate {
                          std::string(GetHttpReasonPhrase(code));
     std::string response = "HTTP/1.1 " + status + "\r\nConnection: close\r\n";
     if (code == 407)
-      response += "Proxy-Authenticate: Basic realm=\"proxy_exit\"\r\n";
+      response += "Proxy-Authenticate: Basic realm=\"cmitm\"\r\n";
     response += "Content-Length: " + base::NumberToString(status.size()) +
                 "\r\n\r\n" + status;
     Write(std::move(response), &Connection::Close);
@@ -528,7 +528,7 @@ bool MitmProxy::Start() {
     const auto now = base::Time::Now();
     std::string der;
     if (!x509_util::CreateSelfSignedCert(
-            key.key(), x509_util::DIGEST_SHA256, "CN=proxy_exit", 1,
+            key.key(), x509_util::DIGEST_SHA256, "CN=cmitm", 1,
             now - base::Minutes(5), now + base::Days(365), {}, &der))
       return false;
     cred.pkey = bssl::UpRef(key.key());

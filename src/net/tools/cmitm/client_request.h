@@ -1,7 +1,7 @@
 // Copyright 2026 Chromium MITM Proxy authors. All rights reserved.
 
-#ifndef NET_TOOLS_PROXY_EXIT_CLIENT_REQUEST_H_
-#define NET_TOOLS_PROXY_EXIT_CLIENT_REQUEST_H_
+#ifndef NET_TOOLS_CMITM_CLIENT_REQUEST_H_
+#define NET_TOOLS_CMITM_CLIENT_REQUEST_H_
 
 #include <optional>
 #include <string>
@@ -43,4 +43,4 @@ class ClientRequest {
 };
 
 }  // namespace net
-#endif  // NET_TOOLS_PROXY_EXIT_CLIENT_REQUEST_H_
+#endif  // NET_TOOLS_CMITM_CLIENT_REQUEST_H_

@@ -4,7 +4,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 NAIVE_DIR="${NAIVE_DIR:-$SCRIPT_DIR/../naiveproxy}"
 REV=$(cat "$SCRIPT_DIR/NAIVEPROXY_REV")
-PROXY_SRC="$SCRIPT_DIR/src/net/tools/proxy_exit"
+PROXY_SRC="$SCRIPT_DIR/src/net/tools/cmitm"
 
 if [[ ! -e "$NAIVE_DIR" ]]; then
   git init -q "$NAIVE_DIR"
@@ -19,9 +19,9 @@ fi
 cd "$NAIVE_DIR/src"
 
 echo "[1/5] Copy source..."
-mkdir -p net/tools/proxy_exit
+mkdir -p net/tools/cmitm
 for source in "${PROXY_SRC}"/*.{cc,h,gn}; do
-  target="net/tools/proxy_exit/${source##*/}"
+  target="net/tools/cmitm/${source##*/}"
   cmp -s "$source" "$target" || cp "$source" "$target"
 done
 
@@ -50,7 +50,7 @@ if [[ -z "$NINJA" ]]; then
 fi
 
 echo "[3/5] GN gen..."
-./gn/out/gn gen out/Release --root-target=//net/tools/proxy_exit --args='
+./gn/out/gn gen out/Release --root-target=//net/tools/cmitm --args='
 is_debug=false target_cpu="x64" is_clang=true use_sysroot=true
 fatal_linker_warnings=false treat_warnings_as_errors=false
 is_cronet_build=true use_udev=false use_aura=false use_ozone=false
@@ -73,12 +73,12 @@ git apply "$patch_file"
 trap 'git apply --reverse "$patch_file"' EXIT
 echo "[4/5] Build..."
 "$NINJA" -C out/Release -j "${JOBS:-$(nproc)}" \
-  net/tools/proxy_exit:proxy_exit net/tools/proxy_exit:client_request_test
+  net/tools/cmitm:cmitm net/tools/cmitm:client_request_test
 out/Release/client_request_test
 
 echo "[5/5] Strip..."
-third_party/llvm-build/Release+Asserts/bin/llvm-strip -o "$SCRIPT_DIR/proxy_exit" out/Release/proxy_exit
-install -m 0755 "$SCRIPT_DIR/proxy_exit" "$SCRIPT_DIR/deploy/proxy_exit"
+third_party/llvm-build/Release+Asserts/bin/llvm-strip -o "$SCRIPT_DIR/cmitm" out/Release/cmitm
+install -m 0755 "$SCRIPT_DIR/cmitm" "$SCRIPT_DIR/deploy/cmitm"
 
 echo ""
-echo "Built: ${SCRIPT_DIR}/proxy_exit ($(du -h "${SCRIPT_DIR}/proxy_exit" | cut -f1))"
+echo "Built: ${SCRIPT_DIR}/cmitm ($(du -h "${SCRIPT_DIR}/cmitm" | cut -f1))"

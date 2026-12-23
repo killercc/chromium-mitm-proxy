@@ -1,7 +1,7 @@
 """Compare two Linux release binaries using the same loopback HTTP workload.
 
 Run with Python 3.11+ from the project root:
-    python3 tests/benchmark.py ./proxy_exit /path/to/mitmdump
+    python3 tests/benchmark.py ./cmitm /path/to/mitmdump
 """
 
 import argparse
@@ -31,7 +31,7 @@ class LocalOrigin(Origin):
 def launch(binary, kind):
     port = unused_port()
     with tempfile.TemporaryDirectory() as tmp:
-        if kind == "proxy_exit":
+        if kind == "cmitm":
             args = [f"--listen={HOST}:{port}", "--stats-interval=0"]
         else:
             args = ["-q", "--listen-host", HOST, "--listen-port", str(port),
@@ -78,7 +78,7 @@ def run(port, url, count):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("proxy_exit", type=Path)
+    parser.add_argument("cmitm", type=Path)
     parser.add_argument("mitmdump", type=Path)
     parser.add_argument("--requests", type=int, default=1000)
     parser.add_argument("--rounds", type=int, default=5)
@@ -87,7 +87,7 @@ def main():
         parser.error("request count and rounds must be positive")
 
     print(platform.platform(), "Python", platform.python_version(), flush=True)
-    results = {"proxy_exit": [], "mitmdump": []}
+    results = {"cmitm": [], "mitmdump": []}
     with server(LocalOrigin) as origin:
         url = f"http://{HOST}:{origin.server_port}/data"
         for i in range(args.rounds):

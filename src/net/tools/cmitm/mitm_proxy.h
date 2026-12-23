@@ -1,8 +1,8 @@
-// Copyright 2024 chromium_proxy_exit authors. All rights reserved.
+// Copyright 2024 Chromium MITM Proxy authors. All rights reserved.
 // Use of this source code is governed by a BSD-style license.
 
-#ifndef NET_TOOLS_PROXY_EXIT_MITM_PROXY_H_
-#define NET_TOOLS_PROXY_EXIT_MITM_PROXY_H_
+#ifndef NET_TOOLS_CMITM_MITM_PROXY_H_
+#define NET_TOOLS_CMITM_MITM_PROXY_H_
 
 #include <map>
 #include <memory>
@@ -79,4 +79,4 @@ class MitmProxy {
 };
 
 }  // namespace net
-#endif  // NET_TOOLS_PROXY_EXIT_MITM_PROXY_H_
+#endif  // NET_TOOLS_CMITM_MITM_PROXY_H_

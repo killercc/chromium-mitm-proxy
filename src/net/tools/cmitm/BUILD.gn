@@ -9,7 +9,7 @@ source_set("client_request") {
   ]
 }
 
-executable("proxy_exit") {
+executable("cmitm") {
   sources = [
     "main.cc",
     "mitm_proxy.cc",

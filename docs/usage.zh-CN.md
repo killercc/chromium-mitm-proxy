@@ -4,10 +4,10 @@
 
 ## 本地运行
 
-运行 `./proxy_exit --help` 查看全部参数。默认监听 `127.0.0.1:8080`。可以传入 [config.json](../config.json)，命令行参数优先。
+运行 `./cmitm --help` 查看全部参数。默认监听 `127.0.0.1:8080`。可以传入 [config.json](../config.json)，命令行参数优先。
 
 ```sh
-./proxy_exit config.json --listen=127.0.0.1:9090 --max-upstreams=0
+./cmitm config.json --listen=127.0.0.1:9090 --max-upstreams=0
 ```
 
 - **证书**　所有目标共用一张服务器证书。用 `--ca-cert=server.crt --ca-key=server.key` 指定 PEM 证书链和匹配的未加密私钥。省略时优先读取工作目录中的 `ca.crt` 和 `ca.key`，两者都不存在时自动在内存中生成临时证书和密钥。客户端若校验主机名，证书必须覆盖目标域名。`--insecure` 会关闭出站证书验证，仅适合受控测试。
@@ -19,7 +19,7 @@
 
 ## Docker
 
-本地编译，或将[发布文件](https://github.com/killercc/chromium-mitm-proxy/releases/latest/download/proxy_exit)放到 `deploy/proxy_exit`，从项目根目录运行以下命令。
+本地编译，或将[发布文件](https://github.com/killercc/chromium-mitm-proxy/releases/latest/download/cmitm)放到 `deploy/cmitm`，从项目根目录运行以下命令。
 
 ```sh
 cd deploy
@@ -40,12 +40,12 @@ docker compose -f docker-compose.yml -f docker-compose.lb.yml up -d --build
 
 ## 编译与基准测试
 
-需要 Linux x86-64、Git、curl 和 Python 3.11+，测试时还需要 OpenSSL。`./build.sh` 会将[固定版本的 NaiveProxy](../NAIVEPROXY_REV) 下载至 `../naiveproxy`，同时生成 `./proxy_exit` 和 `deploy/proxy_exit`。可设置 `NAIVE_DIR` 指向一个新目录，或用 `JOBS` 限制编译并行度。
+需要 Linux x86-64、Git、curl 和 Python 3.11+，测试时还需要 OpenSSL。`./build.sh` 会将[固定版本的 NaiveProxy](../NAIVEPROXY_REV) 下载至 `../naiveproxy`，同时生成 `./cmitm` 和 `deploy/cmitm`。可设置 `NAIVE_DIR` 指向一个新目录，或用 `JOBS` 限制编译并行度。
 
 使用 [mitmdump 12.3.2 独立版](https://downloads.mitmproxy.org/12.3.2/mitmproxy-12.3.2-linux-x86_64.tar.gz) 复现 [README 中的对比](../README.zh-CN.md)。
 
 ```sh
-python3 tests/benchmark.py ./proxy_exit /path/to/mitmdump
+python3 tests/benchmark.py ./cmitm /path/to/mitmdump
 ```
 
 测试环境为 Ryzen 9 7950X、Linux x86-64、Python 3.12.3。每轮启动新进程，交替调整两款工具的测试顺序。先预热 100 次，再对 1,000 次 GET 校验状态码、响应内容和连接复用。计时不含启动耗时，体积按单个解压后的可执行文件计算。不同机器和负载下的结果会有差异。

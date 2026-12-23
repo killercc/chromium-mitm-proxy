@@ -1,4 +1,4 @@
-// Copyright 2024 chromium_proxy_exit authors. All rights reserved.
+// Copyright 2024 Chromium MITM Proxy authors. All rights reserved.
 // Based on naiveproxy by klzgrad.
 // Use of this source code is governed by a BSD-style license.
 //
@@ -33,8 +33,8 @@
 #include "net/socket/ssl_client_socket.h"
 #include "net/socket/tcp_server_socket.h"
 #include "net/ssl/ssl_key_logger_impl.h"
-#include "net/tools/proxy_exit/mitm_proxy.h"
-#include "net/tools/proxy_exit/proxy_options.h"
+#include "net/tools/cmitm/mitm_proxy.h"
+#include "net/tools/cmitm/proxy_options.h"
 #include "net/traffic_annotation/network_traffic_annotation.h"
 #include "net/url_request/url_request_context.h"
 
@@ -48,7 +48,7 @@ namespace {
 
 constexpr int kListenBackLog = 512;
 constexpr net::NetworkTrafficAnnotationTag kTrafficAnnotation =
-    net::DefineNetworkTrafficAnnotation("proxy_exit", "");
+    net::DefineNetworkTrafficAnnotation("cmitm", "");
 
 bool SetOption(net::ProxyOptions& config,
                std::string_view key,
@@ -167,7 +167,7 @@ int main(int argc, char* argv[]) {
 #endif
 
   base::SingleThreadTaskExecutor io(base::MessagePumpType::IO);
-  base::ThreadPoolInstance::CreateAndStartWithDefaultParams("proxy_exit");
+  base::ThreadPoolInstance::CreateAndStartWithDefaultParams("cmitm");
 
 #if PA_BUILDFLAG(USE_PARTITION_ALLOC)
   base::allocator::PartitionAllocSupport::Get()->ReconfigureAfterTaskRunnerInit(
@@ -178,7 +178,7 @@ int main(int argc, char* argv[]) {
 
   if (proc.HasSwitch("h") || proc.HasSwitch("help")) {
     std::cout
-        << "Usage: proxy_exit [config.json] [OPTIONS]\n\n"
+        << "Usage: cmitm [config.json] [OPTIONS]\n\n"
            "HTTP/HTTPS proxy using the Chromium network stack.\n"
            "Standard proxy protocol - works with curl -x, requests proxies, "
            "etc.\n\n"
@@ -212,7 +212,7 @@ int main(int argc, char* argv[]) {
 
   net::ProxyOptions config;
   if (!ReadOptions(proc, config)) {
-    std::cerr << "Invalid configuration. Run proxy_exit --help." << std::endl;
+    std::cerr << "Invalid configuration. Run cmitm --help." << std::endl;
     return 1;
   }
 
