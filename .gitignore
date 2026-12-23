@@ -1,6 +1,7 @@
 # Binaries
 /cmitm
 /deploy/cmitm
+/THIRD_PARTY_NOTICES.txt
 
 # Certificates (runtime generated)
 *.crt
@@ -19,5 +20,5 @@ Thumbs.db
 
 # Local deployment settings and build cache
 /deploy/.env
-/naiveproxy/
+/.chromium/
 __pycache__/

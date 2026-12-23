@@ -3,15 +3,16 @@
 #ifndef NET_TOOLS_CMITM_CLIENT_REQUEST_H_
 #define NET_TOOLS_CMITM_CLIENT_REQUEST_H_
 
-#include <optional>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <vector>
 
-#include "net/http/http_chunked_decoder.h"
 #include "net/http/http_request_headers.h"
 
 namespace net {
+
+class HttpChunkedDecoder;
 
 // One HTTP/1 message. Any pipelined bytes remain in the caller's input buffer.
 class ClientRequest {
@@ -39,7 +40,7 @@ class ClientRequest {
 
  private:
   size_t length_ = 0;
-  std::optional<HttpChunkedDecoder> decoder_;
+  std::unique_ptr<HttpChunkedDecoder> decoder_;
 };
 
 }  // namespace net

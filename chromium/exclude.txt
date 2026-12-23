@@ -1,0 +1,11 @@
+*/build/linux/*_i386-sysroot
+*/third_party/icu/source/test
+*/third_party/libc++/src/test
+*/third_party/libc++abi/src/test
+*/third_party/perfetto/test/data
+*/third_party/rust-toolchain/.Linux_x64_*.tar.xz
+*/third_party/rust-toolchain/bin/cargo*
+*/third_party/rust-toolchain/bin/clippy-driver
+*/third_party/rust-toolchain/bin/rust-analyzer
+*/third_party/rust-toolchain/bin/rustdoc
+*/third_party/rust-toolchain/share/doc

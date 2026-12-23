@@ -1,3 +1,7 @@
+import("//crypto/features.gni")
+
+assert(is_linux && !use_nss_certs)
+
 source_set("client_request") {
   sources = [
     "client_request.cc",
@@ -11,6 +15,8 @@ source_set("client_request") {
 
 executable("cmitm") {
   sources = [
+    # Linux's OOM handler needs this even when //base omits Blink support.
+    "//base/process/memory.cc",
     "main.cc",
     "mitm_proxy.cc",
     "mitm_proxy.h",
@@ -20,8 +26,11 @@ executable("cmitm") {
   deps = [
     ":client_request",
     "//base",
+    "//base:i18n",
+    "//base/allocator:buildflags",
     "//crypto",
     "//net",
+    "//third_party/boringssl",
     "//url",
   ]
 }

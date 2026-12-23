@@ -3,12 +3,15 @@
 #include "net/tools/cmitm/client_request.h"
 
 #include <algorithm>
-#include "base/strings/string_number_conversions.h"
+#include <memory>
+#include <utility>
 
 #include "base/containers/span.h"
+#include "base/strings/string_number_conversions.h"
 #include "base/strings/string_split.h"
 #include "base/strings/string_util.h"
 #include "net/base/url_util.h"
+#include "net/http/http_chunked_decoder.h"
 #include "net/http/http_util.h"
 
 namespace net {
@@ -82,7 +85,7 @@ int ClientRequest::ParseHead(std::string_view head,
     if (length || !http11 ||
         !base::EqualsCaseInsensitiveASCII(*transfer, "chunked"))
       return 400;
-    decoder_.emplace();
+    decoder_ = std::make_unique<HttpChunkedDecoder>();
   } else if (length) {
     if (length->empty() || !base::ContainsOnlyChars(*length, "0123456789") ||
         !base::StringToSizeT(*length, &length_))

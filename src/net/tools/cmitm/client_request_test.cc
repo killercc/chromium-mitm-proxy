@@ -27,6 +27,18 @@ void CheckSplits(const std::string& framing, const std::string& encoded) {
     CHECK(request.complete());
     CHECK_EQ(input, next);
     CHECK_EQ(std::string(request.body.begin(), request.body.end()), "abcde");
+
+    // Persistent connections must discard the previous body and decoder.
+    request = net::ClientRequest();
+    CHECK(request.body.empty());
+    CHECK_EQ(request.ParseHead("POST /next HTTP/1.1\r\nContent-Length: 1",
+                               true, ""),
+             0);
+    CHECK(!request.complete());
+    input = "x";
+    CHECK_EQ(request.ReadBody(input, 1), 0);
+    CHECK(request.complete());
+    CHECK(input.empty());
   }
 }
 

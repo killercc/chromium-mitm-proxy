@@ -1,84 +1,108 @@
-#!/bin/bash
+#!/usr/bin/env bash
 set -euo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-NAIVE_DIR="${NAIVE_DIR:-$SCRIPT_DIR/../naiveproxy}"
-REV=$(cat "$SCRIPT_DIR/NAIVEPROXY_REV")
-PROXY_SRC="$SCRIPT_DIR/src/net/tools/cmitm"
-
-if [[ ! -e "$NAIVE_DIR" ]]; then
-  git init -q "$NAIVE_DIR"
-  git -C "$NAIVE_DIR" remote add origin https://github.com/klzgrad/naiveproxy.git
-  git -C "$NAIVE_DIR" fetch --depth=1 origin "$REV"
-  git -C "$NAIVE_DIR" checkout --detach FETCH_HEAD
+root=$(cd "$(dirname "$0")" && pwd)
+config="$root/chromium"
+jobs=${JOBS:-$(nproc)}
+offline=false
+prepare_only=false
+for option in "$@"; do
+  case "$option" in
+    --offline) offline=true ;;
+    --prepare-only) prepare_only=true ;;
+    *) echo 'Usage: ./build.sh [--offline] [--prepare-only]' >&2; exit 2 ;;
+  esac
+done
+if [[ $(uname -sm) != 'Linux x86_64' || ! $jobs =~ ^[1-9][0-9]*$ ]]; then
+  echo 'Build requires Linux x86-64 and a positive JOBS value.' >&2
+  exit 2
 fi
-if [[ ! -d "$NAIVE_DIR/src/net" || "$(git -C "$NAIVE_DIR" rev-parse HEAD)" != "$REV" ]]; then
-  echo "Expected NaiveProxy $REV. Set NAIVE_DIR to a fresh directory to build separately." >&2
-  exit 1
-fi
-cd "$NAIVE_DIR/src"
 
-echo "[1/5] Copy source..."
+read -r digest archive_name < "$config/source.sha256"
+if [[ ! $digest =~ ^[0-9a-f]{64}$ || ! $archive_name =~ ^chromium-([0-9]+\.){3}[0-9]+\.tar\.xz$ ]]; then
+  echo 'Invalid Chromium pin in chromium/source.sha256' >&2
+  exit 2
+fi
+prefix=${archive_name%.tar.xz}
+cache=${CHROMIUM_CACHE:-"$root/.chromium"}
+mkdir -p "$cache"
+cache=$(cd "$cache" && pwd)
+key=$(cat "$config"/{source.sha256,files.txt,exclude.txt} | sha256sum)
+src="$cache/$prefix-${key:0:16}"
+
+# Keep concurrent preparations and incremental builds out of each other's tree.
+exec 9>"$src.lock"
+flock 9
+if [[ ! -d "$src" ]]; then
+  if $offline && [[ -z ${CHROMIUM_ARCHIVE:-} ]]; then
+    echo "No cache for $prefix. Set CHROMIUM_ARCHIVE to a local $archive_name." >&2
+    exit 1
+  fi
+  stage=$(mktemp -d "$cache/.prepare.XXXXXXXX")
+  trap 'rm -r -- "$stage"' EXIT
+  archive=${CHROMIUM_ARCHIVE:-"$stage/$archive_name"}
+  if [[ -z ${CHROMIUM_ARCHIVE:-} ]]; then
+    echo "Downloading $archive_name"
+    curl -fsSL --retry 2 -o "$archive" \
+      "https://commondatastorage.googleapis.com/chromium-browser-official/$archive_name"
+  fi
+  echo "Verifying $archive_name"
+  actual=$(sha256sum < "$archive")
+  if [[ ${actual%% *} != "$digest" ]]; then
+    echo "SHA-256 mismatch for $archive_name" >&2
+    exit 1
+  fi
+  mkdir "$stage/src"
+  sed "s|^|$prefix/|" "$config/files.txt" > "$stage/files"
+  tar -xJf "$archive" --no-same-owner --strip-components=1 -C "$stage/src" \
+    --exclude-from="$config/exclude.txt" --files-from="$stage/files"
+
+  # Some source releases leave this stamp empty. Recover the original from
+  # the bundled Clang package so GN can check it against the pinned revision.
+  llvm="$stage/src/third_party/llvm-build/Release+Asserts"
+  if ! grep -q '[^[:space:]]' "$llvm/cr_build_revision"; then
+    tar -xOJf "$llvm"/.Linux_x64_clang-*.tar.xz cr_build_revision > "$llvm/cr_build_revision"
+  fi
+  mv -T "$stage/src" "$src"
+  rm -r -- "$stage"
+  trap - EXIT
+fi
+
+cd "$src"
+# Chromium's Linux verifier references the NSS factory even when it is
+# disabled. Use its Chrome-only path and reject unexpected upstream changes.
+trust_patch="$config/linux-trust-store.patch"
+if ! patch -p1 --fuzz=0 --reverse --force --dry-run < "$trust_patch" >/dev/null; then
+  patch -p1 --fuzz=0 --forward --batch --reject-file=- --no-backup-if-mismatch < "$trust_patch"
+fi
+
 mkdir -p net/tools/cmitm
-for source in "${PROXY_SRC}"/*.{cc,h,gn}; do
-  target="net/tools/cmitm/${source##*/}"
-  cmp -s "$source" "$target" || cp "$source" "$target"
+for source in "$root"/src/net/tools/cmitm/*.{cc,h,gn}; do
+  dest="net/tools/cmitm/${source##*/}"
+  cmp -s "$source" "$dest" || cp "$source" "$dest"
 done
 
-if [[ ! -x gn/out/gn ]]; then
-  echo "[2/5] Download GN..."
-  GN_VER=$(grep "gn_version" DEPS | head -1 | grep -o "git_revision:[a-f0-9]*" | cut -d: -f2)
-  mkdir -p gn/out
-  curl -fsSL --retry 3 "https://chrome-infra-packages.appspot.com/dl/gn/gn/linux-amd64/+/git_revision:${GN_VER}" -o gn/out/gn.zip
-  python3 -c "import zipfile; zipfile.ZipFile('gn/out/gn.zip').extract('gn','gn/out/')"
-  chmod +x gn/out/gn
+echo "Configuring $prefix"
+python3 "$config/gn.py" gen out/Release --fail-on-unused-args --args="$(cat "$config/args.gn")"
+python3 "$config/gn.py" check out/Release '//net/tools/cmitm:*'
+LICENSES_GN_PATH="$config/gn.py" python3 tools/licenses/licenses.py license_file \
+  --gn-out-dir out/Release --gn-target //net/tools/cmitm:cmitm --target-os linux \
+  --extra-third-party-dirs='["third_party/libc++", "third_party/libc++abi", "third_party/libunwind", "third_party/lss"]' \
+  out/Release/THIRD_PARTY_NOTICES.txt
+ninja=(third_party/ninja/ninja -C out/Release -j "$jobs" cmitm client_request_test)
+if $prepare_only; then
+  # Show the size of the pending build without listing thousands of tasks.
+  NINJA_STATUS='[%f/%t] ' "${ninja[@]}" -n | tail -n 1
+  exit
 fi
 
-[ -f "third_party/llvm-build/Release+Asserts/bin/clang" ] || {
-  echo "[2/5] Download Clang..."; python3 tools/clang/scripts/update.py; }
-[ -d "build/linux/debian_bullseye_amd64-sysroot" ] || {
-  echo "[2/5] Download sysroot..."; python3 build/linux/sysroot_scripts/install-sysroot.py --arch=amd64; }
-
-NINJA=$(command -v ninja || true)
-if [[ -z "$NINJA" ]]; then
-  NINJA="$PWD/gn/out/ninja"
-  if [[ ! -x "$NINJA" ]]; then
-    curl -fsSL --retry 3 -o gn/out/ninja.zip https://github.com/ninja-build/ninja/releases/download/v1.12.1/ninja-linux.zip
-    python3 -c "import zipfile; zipfile.ZipFile('gn/out/ninja.zip').extract('ninja','gn/out/')"
-    chmod +x "$NINJA"
-  fi
+echo "Building cmitm and client_request_test with $jobs parallel jobs"
+if [[ ${CI:-} == true ]]; then
+  ninja+=(--quiet)
 fi
-
-echo "[3/5] GN gen..."
-./gn/out/gn gen out/Release --root-target=//net/tools/cmitm --args='
-is_debug=false target_cpu="x64" is_clang=true use_sysroot=true
-fatal_linker_warnings=false treat_warnings_as_errors=false
-is_cronet_build=true use_udev=false use_aura=false use_ozone=false
-use_gio=false use_platform_icu_alternatives=true use_glib=false
-is_perfetto_embedder=true disable_file_support=true enable_websockets=false
-use_kerberos=false disable_zstd_filter=false enable_mdns=false
-enable_reporting=false include_transport_security_state_preload_list=false
-enable_device_bound_sessions=false enable_bracketed_proxy_uris=true
-enable_quic_proxy_support=true enable_disk_cache_sql_backend=false
-use_nss_certs=false enable_backup_ref_ptr_support=false
-enable_dangling_raw_ptr_checks=false symbol_level=0 use_clang_modules=false
-'
-
-# NaiveProxy forces a tunnel even for HTTP. URLRequest still sends proxy
-# credentials on absolute-form HTTP requests, so restore Chromium's routing
-# for this build only. Fail on drift and leave the checkout unchanged.
-patch_file="$SCRIPT_DIR/patches/http-upstream.patch"
-git apply --check "$patch_file"
-git apply "$patch_file"
-trap 'git apply --reverse "$patch_file"' EXIT
-echo "[4/5] Build..."
-"$NINJA" -C out/Release -j "${JOBS:-$(nproc)}" \
-  net/tools/cmitm:cmitm net/tools/cmitm:client_request_test
+"${ninja[@]}"
 out/Release/client_request_test
-
-echo "[5/5] Strip..."
-third_party/llvm-build/Release+Asserts/bin/llvm-strip -o "$SCRIPT_DIR/cmitm" out/Release/cmitm
-install -m 0755 "$SCRIPT_DIR/cmitm" "$SCRIPT_DIR/deploy/cmitm"
-
-echo ""
-echo "Built: ${SCRIPT_DIR}/cmitm ($(du -h "${SCRIPT_DIR}/cmitm" | cut -f1))"
+third_party/llvm-build/Release+Asserts/bin/llvm-strip -o out/Release/cmitm.stripped out/Release/cmitm
+install -m 0755 out/Release/cmitm.stripped "$root/cmitm"
+install -m 0755 out/Release/cmitm.stripped "$root/deploy/cmitm"
+install -m 0644 out/Release/THIRD_PARTY_NOTICES.txt "$root/THIRD_PARTY_NOTICES.txt"

@@ -347,6 +347,22 @@ class ProxyTest(unittest.TestCase):
         self.assertEqual(res.getheader("Content-Length"), "6")
         self.assertEqual(res.read(), b"")
 
+    def test_host_resolver_rules(self):
+        self.start(f"--host-resolver-rules=MAP local.test {HOST}")
+        conn = self.connect()
+        conn.request("GET", f"http://local.test:{self.http.server_port}/mapped")
+        self.assertEqual(conn.getresponse().read(), b"/mapped")
+
+    def test_international_hostname(self):
+        upstream = self.enterContext(server(Upstream))
+        self.start(f"--upstream=http://{HOST}:{upstream.server_port}")
+        conn = self.connect()
+        conn.request("GET", "http://b%C3%BCcher.test/idn", headers={"Host": "unused.test"})
+        response = conn.getresponse()
+        self.assertEqual(response.status, 200, self.logs())
+        self.assertEqual(response.read(), str(upstream.server_port).encode())
+        self.assertEqual(upstream.forwarded["Host"], "xn--bcher-kva.test")
+
     def test_upstream_auth_and_override(self):
         first = self.enterContext(server(Upstream))
         second = self.enterContext(server(Upstream))
@@ -399,6 +415,10 @@ class ProxyTest(unittest.TestCase):
             conn = self.connect()
             conn.request("GET", "http://origin.test/", headers=route(endpoint))
             self.assertEqual(conn.getresponse().read(), str(endpoint.server_port).encode())
+
+    def test_inbound_limit_above_chromium_proxy_pool_maximum(self):
+        self.start("--max-connections=4096")
+        self.assertEqual(self.get("/ok").read(), b"/ok")
 
     def test_inbound_limit_and_resume(self):
         config = Path(self.tmp) / "limited.json"

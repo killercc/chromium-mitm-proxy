@@ -1,5 +1,5 @@
 // Copyright 2024 Chromium MITM Proxy authors. All rights reserved.
-// Based on naiveproxy by klzgrad.
+// See NOTICE for upstream attribution.
 // Use of this source code is governed by a BSD-style license.
 //
 // MITM HTTP proxy with Chrome TLS fingerprint.
@@ -12,9 +12,11 @@
 #include <string>
 
 #include "base/at_exit.h"
+#include "base/check.h"
 #include "base/command_line.h"
 #include "base/feature_list.h"
 #include "base/files/file_path.h"
+#include "base/i18n/icu_util.h"
 #include "base/json/json_file_value_serializer.h"
 #include "base/logging.h"
 #include "base/logging/logging_settings.h"
@@ -166,6 +168,7 @@ int main(int argc, char* argv[]) {
       ->ReconfigureAfterFeatureListInit("");
 #endif
 
+  CHECK(base::i18n::InitializeICU());
   base::SingleThreadTaskExecutor io(base::MessagePumpType::IO);
   base::ThreadPoolInstance::CreateAndStartWithDefaultParams("cmitm");
 
@@ -225,10 +228,10 @@ int main(int argc, char* argv[]) {
         std::make_unique<net::SSLKeyLoggerImpl>(
             base::FilePath::FromUTF8Unsafe(config.ssl_key_log_file)));
 
-  // Chromium enforces a minimum of six for the outbound socket pool.
+  // Chromium constrains the outbound pool independently of our inbound limit.
   net::ClientSocketPoolManager::set_max_sockets_per_proxy_chain(
       net::HttpNetworkSession::SocketPoolType::kNormal,
-      std::max(6, config.max_connections));
+      std::clamp(config.max_connections, 6, 256));
   net::ClientSocketPool::set_used_idle_socket_timeout(base::Seconds(60));
 
   net::NetLog* net_log = net::NetLog::Get();
