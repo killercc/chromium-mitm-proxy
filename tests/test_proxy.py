@@ -99,6 +99,9 @@ class Upstream(Origin):
 
     def do_GET(self):
         self.server.authorization = self.headers.get("Proxy-Authorization")
+        if self.path.endswith("/hold"):
+            self.server.entered.set()
+            self.server.resume.wait(4)
         self.server.forwarded = dict(self.headers)
         self.reply(str(self.server.server_port).encode())
 
@@ -108,6 +111,7 @@ def server(handler, cert=None, key=None):
     with ThreadingHTTPServer((HOST, 0), handler) as srv:
         srv.resume = threading.Event()
         srv.tunnels = []
+        srv.entered = threading.Event()
         if cert:
             ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
             ctx.load_cert_chain(cert, key)
@@ -325,6 +329,31 @@ class ProxyTest(unittest.TestCase):
         self.assertEqual(res.status, 200, self.logs())
         self.assertEqual(upstream.tunnels, ["Basic dXNlcjpwYXNzd29yZA=="])
         self.assertNotIn(b"proxy-authorization", res.read().lower())
+
+    def test_cache_never_evicts_live_requests(self):
+        first = self.enterContext(server(Upstream))
+        second = self.enterContext(server(Upstream))
+        self.start("--max-upstreams=1")
+        def route(srv):
+            return {"X-Upstream": f"http://{HOST}:{srv.server_port}"}
+
+        held = self.connect()
+        held.request("GET", "http://origin.test/hold", headers=route(first))
+        try:
+            self.assertTrue(first.entered.wait(2))
+            self.assertEqual(self.get("/", **route(second)).status, 503)
+        finally:
+            first.resume.set()
+        self.assertEqual(held.getresponse().read(), str(first.server_port).encode())
+        for endpoint in (second, first, second):
+            conn = self.connect()
+            conn.request("GET", "http://origin.test/", headers=route(endpoint))
+            self.assertEqual(conn.getresponse().read(), str(endpoint.server_port).encode())
+
+    def test_disable_dynamic_upstreams(self):
+        self.start("--max-upstreams=0")
+        self.assertEqual(self.get("/", **{"X-Upstream": "http://localhost"}).status, 403)
+        self.assertEqual(self.get("/").status, 200)
 
     def test_invalid_upstream(self):
         self.start()

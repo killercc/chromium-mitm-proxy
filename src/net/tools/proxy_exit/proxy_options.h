@@ -22,6 +22,7 @@ struct ProxyOptions {
   std::string ca_key = "ca.key";
   std::string upstream_proxy;
   int max_connections = 2048;
+  int max_upstreams = 32;
   bool insecure = false;
   std::string net_log_file;
   std::string ssl_key_log_file;

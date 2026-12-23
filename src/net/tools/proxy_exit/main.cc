@@ -97,6 +97,7 @@ int main(int argc, char* argv[]) {
            "  --ca-key=PATH         CA key file (default: ca.key)\n"
            "  --upstream=URL        Upstream proxy\n"
            "  --max-connections=N   Max connections (default: 2048)\n"
+           "  --max-upstreams=N     Cached dynamic upstreams (32, 0 disables)\n"
            "  --insecure            Skip target certificate verification\n\n"
            "First run generates ca.crt/ca.key. Trust ca.crt on clients:\n"
            "  curl: --cacert ca.crt  OR  export CURL_CA_BUNDLE=ca.crt\n"
@@ -141,6 +142,8 @@ int main(int argc, char* argv[]) {
         config.insecure = *v;
       if (auto v = d->FindInt("max-connections"))
         config.max_connections = *v;
+      if (auto v = d->FindInt("max-upstreams"))
+        config.max_upstreams = *v;
     }
   } else {
     if (proc.HasSwitch("listen")) {
@@ -166,6 +169,10 @@ int main(int argc, char* argv[]) {
     if (proc.HasSwitch("max-connections"))
       base::StringToInt(proc.GetSwitchValueASCII("max-connections"),
                         &config.max_connections);
+    if (proc.HasSwitch("max-upstreams") &&
+        !base::StringToInt(proc.GetSwitchValueASCII("max-upstreams"),
+                           &config.max_upstreams))
+      return 1;
     if (proc.HasSwitch("net-log"))
       config.net_log_file = proc.GetSwitchValueASCII("net-log");
     if (proc.HasSwitch("ssl-key-log-file"))
@@ -175,6 +182,10 @@ int main(int argc, char* argv[]) {
           proc.GetSwitchValueASCII("host-resolver-rules");
   }
 
+  if (config.max_upstreams < 0) {
+    std::cerr << "Invalid max-upstreams" << std::endl;
+    return 1;
+  }
   logging::LoggingSettings ls;
   ls.logging_dest = logging::LOG_TO_SYSTEM_DEBUG_LOG | logging::LOG_TO_STDERR;
   CHECK(logging::InitLogging(ls));

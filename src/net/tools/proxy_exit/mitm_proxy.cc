@@ -231,12 +231,12 @@ class MitmProxy::Connection : public URLRequest::Delegate {
 
     auto upstream = request_.headers.GetHeader("X-Upstream").value_or("");
     request_.StripProxyHeaders();
-    URLRequestContext* ctx = proxy_->GetContextForUpstream(upstream);
-    if (!ctx)
-      return SendError(400);
-    url_request_ =
-        ctx->CreateRequest(target_url, MAXIMUM_PRIORITY, this,
-                           traffic_annotation_, handles::kInvalidNetworkHandle);
+    auto ctx = proxy_->GetContextForUpstream(upstream);
+    if (!ctx.has_value())
+      return SendError(ctx.error());
+    url_request_ = (*ctx)->CreateRequest(target_url, MAXIMUM_PRIORITY, this,
+                                         traffic_annotation_,
+                                         handles::kInvalidNetworkHandle);
     url_request_->set_method(request_.method);
     url_request_->SetExtraRequestHeaders(request_.headers);
     if (!request_.body.empty()) {
@@ -473,20 +473,31 @@ bool MitmProxy::LoadCert(const std::string& cert_path,
   return true;
 }
 
-URLRequestContext* MitmProxy::GetContextForUpstream(
+base::expected<URLRequestContext*, int> MitmProxy::GetContextForUpstream(
     const std::string& upstream) {
-  if (upstream.empty())
+  if (upstream.empty() || upstream == options_.upstream_proxy)
     return default_context_;
+  if (options_.max_upstreams == 0)
+    return base::unexpected(403);
 
-  auto it = upstream_contexts_.find(upstream);
+  auto it = upstream_contexts_.Get(upstream);
   if (it != upstream_contexts_.end())
     return it->second.get();
 
+  if (upstream_contexts_.size() >=
+      static_cast<size_t>(options_.max_upstreams)) {
+    auto candidate = upstream_contexts_.rbegin();
+    while (candidate != upstream_contexts_.rend() &&
+           !candidate->second->url_requests()->empty())
+      ++candidate;
+    if (candidate == upstream_contexts_.rend())
+      return base::unexpected(503);
+    upstream_contexts_.Erase(candidate);
+  }
   auto ctx = options_.BuildContext(upstream, net_log_, traffic_annotation_);
   if (!ctx)
-    return nullptr;
-  return upstream_contexts_.emplace(upstream, std::move(ctx))
-      .first->second.get();
+    return base::unexpected(400);
+  return upstream_contexts_.Put(upstream, std::move(ctx))->second.get();
 }
 
 void MitmProxy::DoAcceptLoop() {

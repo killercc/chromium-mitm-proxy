@@ -8,7 +8,9 @@
 #include <memory>
 #include <string>
 
+#include "base/containers/lru_cache.h"
 #include "base/memory/weak_ptr.h"
+#include "base/types/expected.h"
 #include "net/socket/ssl_server_socket.h"
 #include "net/traffic_annotation/network_traffic_annotation.h"
 #include "third_party/boringssl/src/include/openssl/evp.h"
@@ -32,13 +34,11 @@ class MitmProxy {
   MitmProxy(const MitmProxy&) = delete;
   MitmProxy& operator=(const MitmProxy&) = delete;
 
-  // Get context for a specific upstream proxy (cached).
-  // Empty string = use default context (direct or global upstream).
-  URLRequestContext* GetContextForUpstream(const std::string& upstream);
-
  private:
   class Connection;
 
+  base::expected<URLRequestContext*, int> GetContextForUpstream(
+      const std::string& upstream);
   void DoAcceptLoop();
   void OnAcceptComplete(int result);
   void HandleAcceptResult(int result);
@@ -54,8 +54,10 @@ class MitmProxy {
 
   std::unique_ptr<SSLServerContext> ssl_context_;
 
-  // Cached contexts per upstream proxy URL
-  std::map<std::string, std::unique_ptr<URLRequestContext>> upstream_contexts_;
+  // Evict manually: destroying a context with live requests is invalid.
+  using ContextCache =
+      base::LRUCache<std::string, std::unique_ptr<URLRequestContext>>;
+  ContextCache upstream_contexts_{ContextCache::NO_AUTO_EVICT};
 
   unsigned int next_id_ = 0;
   std::unique_ptr<StreamSocket> accepted_socket_;
