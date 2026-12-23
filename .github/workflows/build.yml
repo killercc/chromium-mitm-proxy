@@ -22,10 +22,10 @@ jobs:
     env:
       NAIVE_DIR: ${{ github.workspace }}/naiveproxy
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/cache@v4
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: naiveproxy
           key: linux-x64-${{ hashFiles('NAIVEPROXY_REV', 'build.sh') }}-${{ hashFiles('src/**') }}
@@ -39,7 +39,7 @@ jobs:
       - run: ./build.sh
       - run: python3 tests/test_proxy.py
       - run: sha256sum proxy_exit > proxy_exit.sha256
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: proxy_exit-linux-x64
           path: |
@@ -54,7 +54,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: proxy_exit-linux-x64
       - name: Publish tested binary and checksum
