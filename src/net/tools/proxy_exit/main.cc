@@ -72,6 +72,14 @@ bool SetOption(net::ProxyOptions& config,
   };
   if (key == "max-connections")
     return number(config.max_connections, 1);
+  if (key == "header-timeout")
+    return number(config.header_timeout, 1);
+  if (key == "handshake-timeout")
+    return number(config.handshake_timeout, 1);
+  if (key == "idle-timeout")
+    return number(config.idle_timeout, 1);
+  if (key == "request-timeout")
+    return number(config.request_timeout, 1);
   if (key == "max-upstreams")
     return number(config.max_upstreams, 0);
 
@@ -179,6 +187,10 @@ int main(int argc, char* argv[]) {
            "  --upstream=URL        Upstream proxy\n"
            "  --max-connections=N   Max connections (default: 2048)\n"
            "  --max-upstreams=N     Cached dynamic upstreams (32, 0 disables)\n"
+           "  --header-timeout=N    Request headers in seconds (15)\n"
+           "  --handshake-timeout=N TLS handshake in seconds (10)\n"
+           "  --idle-timeout=N      No I/O progress in seconds (30)\n"
+           "  --request-timeout=N   Upload and response in seconds (120)\n"
            "  --insecure            Skip target certificate verification\n\n"
            "First run generates ca.crt/ca.key. Trust ca.crt on clients:\n"
            "  curl: --cacert ca.crt  OR  export CURL_CA_BUNDLE=ca.crt\n"

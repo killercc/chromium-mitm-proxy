@@ -48,7 +48,10 @@ class Origin(BaseHTTPRequestHandler):
         self.reply(hashlib.sha256(body).hexdigest().encode())
 
     def do_GET(self):
-        if self.path == "/headers":
+        if self.path == "/stall":
+            self.server.resume.wait(4)
+            self.reply(b"late")
+        elif self.path == "/headers":
             self.reply(str(self.headers).encode())
         elif self.path == "/short":
             self.send_response(200)
@@ -367,6 +370,37 @@ class ProxyTest(unittest.TestCase):
         self.assertEqual(select.select([second.sock], [], [], 0.1)[0], [])
         first.close()
         self.assertEqual(second.getresponse().read(), b"/queued")
+
+    def test_timeouts(self):
+        self.start("--header-timeout=1", "--handshake-timeout=1",
+                   "--idle-timeout=2", "--request-timeout=1")
+        header, upload, handshake, origin = [self.connect() for _ in range(4)]
+        header.send(b"GET / HTTP/1.1\r\n")
+        upload.putrequest("POST", self.url("/"))
+        upload.putheader("Content-Length", "123")
+        upload.endheaders(b"x")
+        handshake.send(b"CONNECT localhost:443 HTTP/1.1\r\nHost: localhost\r\n\r\n")
+        self.assertIn(b"200 Connection Established", handshake.sock.recv(1024))
+        self.http.resume.clear()
+        try:
+            origin.request("GET", self.url("/stall"))
+            incomplete = http.client.HTTPResponse(header.sock)
+            incomplete.begin()
+            self.assertEqual(incomplete.status, 408)
+            self.assertEqual(upload.getresponse().status, 408)
+            self.assertEqual(handshake.sock.recv(1), b"")
+            self.assertEqual(origin.getresponse().status, 504)
+        finally:
+            self.http.resume.set()
+        self.assertEqual(self.get("/alive").read(), b"/alive")
+
+    def test_idle_deadline(self):
+        self.start("--idle-timeout=1")
+        conn = self.connect()
+        conn.putrequest("POST", self.url("/"))
+        conn.putheader("Content-Length", "123")
+        conn.endheaders(b"x")
+        self.assertEqual(conn.getresponse().status, 408)
 
     def test_invalid_limits(self):
         for opt in ("--max-connections=0", "--max-connections=bad",

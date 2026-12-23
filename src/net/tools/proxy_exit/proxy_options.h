@@ -23,6 +23,10 @@ struct ProxyOptions {
   std::string upstream_proxy;
   int max_connections = 2048;
   int max_upstreams = 32;
+  int header_timeout = 15;
+  int handshake_timeout = 10;
+  int idle_timeout = 30;
+  int request_timeout = 120;
   bool insecure = false;
   std::string net_log_file;
   std::string ssl_key_log_file;

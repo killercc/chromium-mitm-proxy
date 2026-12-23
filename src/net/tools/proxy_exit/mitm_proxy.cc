@@ -16,6 +16,7 @@
 #include "base/strings/string_util.h"
 #include "base/strings/stringprintf.h"
 #include "base/task/single_thread_task_runner.h"
+#include "base/timer/timer.h"
 #include "net/base/elements_upload_data_stream.h"
 #include "net/base/io_buffer.h"
 #include "net/base/net_errors.h"
@@ -62,7 +63,7 @@ class MitmProxy::Connection : public URLRequest::Delegate {
         proxy_(proxy),
         traffic_annotation_(traffic_annotation),
         close_cb_(std::move(close_cb)) {
-    ReadClient();
+    BeginRequest();
   }
   ~Connection() override = default;
 
@@ -79,6 +80,7 @@ class MitmProxy::Connection : public URLRequest::Delegate {
       SendError(502);
       return;
     }
+    Progress();
     const auto* h = request->response_headers();
     if (!h)
       return SendError(502);
@@ -91,8 +93,10 @@ class MitmProxy::Connection : public URLRequest::Delegate {
       if (auto length = h->GetContentLength())
         expected_ = length->InBytes();
     }
-    if (no_body)
+    if (no_body) {
+      headers_sent_ = true;
       return Write(ResponseHead(), &Connection::Finish);
+    }
 
     // Keep small, known-size replies until EOF so a failed read can still
     // become a 502. Larger and open-ended replies are streamed with
@@ -115,9 +119,11 @@ class MitmProxy::Connection : public URLRequest::Delegate {
         tail += "0\r\n\r\n";
       if (tail.empty())
         return Finish();
+      headers_sent_ = true;
       return Write(std::move(tail), &Connection::Finish);
     }
 
+    Progress();
     received_ += bytes_read;
     if (expected_ && received_ > *expected_)
       return FailResponse();
@@ -145,6 +151,30 @@ class MitmProxy::Connection : public URLRequest::Delegate {
     return tls_socket_ ? tls_socket_.get() : client_socket_.get();
   }
 
+  void Deadline(int seconds) {
+    deadline_.Start(FROM_HERE, base::Seconds(seconds), this,
+                    &Connection::OnTimeout);
+  }
+
+  void Progress() {
+    idle_.Start(FROM_HERE, base::Seconds(proxy_->options_.idle_timeout), this,
+                &Connection::OnTimeout);
+  }
+
+  void OnTimeout() {
+    // Never interleave an HTTP error with TLS or a partially written reply.
+    if (writing_ || headers_sent_ || (tls_socket_ && !is_tls_) ||
+        (!head_read_ && input_.empty()))
+      return Close();
+    SendError(url_request_ ? 504 : 408);
+  }
+
+  void BeginRequest() {
+    Deadline(proxy_->options_.header_timeout);
+    Progress();
+    ReadClient();
+  }
+
   void ReadClient() {
     // Yield between reads. Synchronous socket completions must not recurse.
     if (!head_read_) {
@@ -157,6 +187,7 @@ class MitmProxy::Connection : public URLRequest::Delegate {
         if (error)
           return SendError(error);
         head_read_ = true;
+        Deadline(proxy_->options_.request_timeout);
         input_.erase(0, end + 4);
         if (request_.method == "CONNECT") {
           if (!input_.empty())
@@ -195,6 +226,7 @@ class MitmProxy::Connection : public URLRequest::Delegate {
         return SendError(400);
       return Close();
     }
+    Progress();
     input_.append(buf->data(), result);
     Post(&Connection::ReadClient);
   }
@@ -206,6 +238,7 @@ class MitmProxy::Connection : public URLRequest::Delegate {
   }
 
   void StartTls() {
+    Deadline(proxy_->options_.handshake_timeout);
     tls_socket_ =
         ssl_context_->CreateSSLServerSocket(std::move(client_socket_));
     int rv = tls_socket_->Handshake(
@@ -219,7 +252,7 @@ class MitmProxy::Connection : public URLRequest::Delegate {
       return Close();
     ResetRequest();
     is_tls_ = true;
-    ReadClient();
+    BeginRequest();
   }
 
   void DoForward() {
@@ -311,6 +344,7 @@ class MitmProxy::Connection : public URLRequest::Delegate {
   // All responses, including CONNECT, errors and interim replies, share one
   // drain path. Do not change protocol or close until the last byte is written.
   void Write(std::string data, Next next) {
+    writing_ = true;
     size_t size = data.size();
     auto buf = base::MakeRefCounted<DrainableIOBuffer>(
         base::MakeRefCounted<StringIOBuffer>(std::move(data)), size);
@@ -327,8 +361,10 @@ class MitmProxy::Connection : public URLRequest::Delegate {
         return;
       if (rv <= 0)
         return Close();
+      Progress();
       buf->DidConsume(rv);
     }
+    writing_ = false;
     Post(next);
   }
 
@@ -337,11 +373,17 @@ class MitmProxy::Connection : public URLRequest::Delegate {
                    int result) {
     if (result <= 0)
       return Close();
+    Progress();
     buf->DidConsume(result);
     Drain(buf, next);
   }
 
   void SendError(int code) {
+    // A client read may still be pending when the deadline fires.
+    weak_.InvalidateWeakPtrs();
+    deadline_.Stop();
+    Progress();
+    headers_sent_ = true;
     url_request_.reset();
     std::string status = base::NumberToString(code) + " " +
                          std::string(GetHttpReasonPhrase(code));
@@ -354,6 +396,8 @@ class MitmProxy::Connection : public URLRequest::Delegate {
   }
 
   void Close() {
+    deadline_.Stop();
+    idle_.Stop();
     weak_.InvalidateWeakPtrs();
     url_request_.reset();
     tls_socket_.reset();
@@ -371,6 +415,9 @@ class MitmProxy::Connection : public URLRequest::Delegate {
   const NetworkTrafficAnnotationTag& traffic_annotation_;
   base::OnceCallback<void(unsigned int)> close_cb_;
 
+  base::OneShotTimer deadline_;
+  base::OneShotTimer idle_;
+  bool writing_ = false;
   ClientRequest request_;
   std::string input_;
   size_t search_from_ = 0;
