@@ -2,7 +2,11 @@ name: Build proxy_exit
 
 on:
   push:
+    branches: [main]
+    paths-ignore: ['**.md']
     tags: ['v*']
+  pull_request:
+    paths-ignore: ['**.md']
   workflow_dispatch:
 
 permissions:
@@ -10,6 +14,9 @@ permissions:
 
 jobs:
   build:
+    concurrency:
+      group: proxy-exit-${{ github.event_name }}-${{ github.ref }}
+      cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
@@ -24,12 +31,20 @@ jobs:
           key: linux-x64-${{ hashFiles('NAIVEPROXY_REV', 'build.sh') }}-${{ hashFiles('src/**') }}
           restore-keys: |
             linux-x64-${{ hashFiles('NAIVEPROXY_REV', 'build.sh') }}-
+      - name: Validate deployment options
+        run: |
+          docker compose -f deploy/docker-compose.yml config --quiet
+          docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.certs.yml config --quiet
+          docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.lb.yml config --quiet
       - run: ./build.sh
       - run: python3 tests/test_proxy.py
+      - run: sha256sum proxy_exit > proxy_exit.sha256
       - uses: actions/upload-artifact@v4
         with:
           name: proxy_exit-linux-x64
-          path: proxy_exit
+          path: |
+            proxy_exit
+            proxy_exit.sha256
           if-no-files-found: error
 
   release:
@@ -42,6 +57,10 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: proxy_exit-linux-x64
-      - run: gh release create "$GITHUB_REF_NAME" proxy_exit --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes
+      - name: Publish tested binary and checksum
+        run: |
+          sha256sum -c proxy_exit.sha256
+          gh release create "$GITHUB_REF_NAME" proxy_exit proxy_exit.sha256 \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes
         env:
           GH_TOKEN: ${{ github.token }}
