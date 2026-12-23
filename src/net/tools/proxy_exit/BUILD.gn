@@ -1,7 +1,16 @@
-executable("proxy_exit") {
+source_set("client_request") {
   sources = [
     "client_request.cc",
     "client_request.h",
+  ]
+  public_deps = [
+    "//base",
+    "//net",
+  ]
+}
+
+executable("proxy_exit") {
+  sources = [
     "main.cc",
     "mitm_proxy.cc",
     "mitm_proxy.h",
@@ -9,9 +18,16 @@ executable("proxy_exit") {
     "request_context.cc",
   ]
   deps = [
+    ":client_request",
     "//base",
     "//crypto",
     "//net",
     "//url",
   ]
+}
+
+executable("client_request_test") {
+  testonly = true
+  sources = [ "client_request_test.cc" ]
+  deps = [ ":client_request" ]
 }

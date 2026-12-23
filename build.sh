@@ -72,7 +72,9 @@ git apply --check "$patch_file"
 git apply "$patch_file"
 trap 'git apply --reverse "$patch_file"' EXIT
 echo "[4/5] Build..."
-"$NINJA" -C out/Release -j "${JOBS:-$(nproc)}" net/tools/proxy_exit:proxy_exit
+"$NINJA" -C out/Release -j "${JOBS:-$(nproc)}" \
+  net/tools/proxy_exit:proxy_exit net/tools/proxy_exit:client_request_test
+out/Release/client_request_test
 
 echo "[5/5] Strip..."
 third_party/llvm-build/Release+Asserts/bin/llvm-strip -o "$SCRIPT_DIR/proxy_exit" out/Release/proxy_exit
