@@ -1,6 +1,6 @@
 **Chromium MITM Proxy** forwards HTTP and HTTPS through Chromium’s network stack in one Linux x86-64 binary.
 
-[简体中文](README.zh-CN.md) · [Releases](https://github.com/killercc/chromium-mitm-proxy/releases) · [Configuration & Docker](docs/usage.md)
+[简体中文](README.zh-CN.md) · [Releases](https://github.com/killercc/chromium-mitm-proxy/releases) · [Configuration](#configuration) · [Docker](#docker) · [Build and test](#build-and-test)
 
 ## Quick start
 
@@ -15,7 +15,7 @@ In another terminal, try a request through the local proxy.
 curl --noproxy '' -kx http://127.0.0.1:8080 https://example.com/
 ```
 
-The proxy reads HTTPS traffic. Use it only with permission. For this local demo, `-k` accepts the proxy’s temporary certificate. The proxy still verifies the destination.
+The proxy decrypts HTTPS traffic. Use it only with permission. For this local demo, `-k` lets curl accept the proxy’s temporary certificate. The proxy still verifies the destination.
 
 ## Compared with mitmdump
 
@@ -26,10 +26,69 @@ The proxy reads HTTPS traffic. Use it only with permission. For this local demo,
 | Runtime | Native C++ with Chromium Net and BoringSSL | Bundled Python and OpenSSL |
 | HTTPS setup | One temporary or supplied server certificate | [Local CA issues a certificate per host](https://docs.mitmproxy.org/stable/concepts/certificates/) |
 
-[Reproduce the benchmark](tests/benchmark.py) · Median of five runs, 1,000 sequential 1 KiB responses per run over one persistent loopback connection. These figures cover HTTP only.
+Median of five runs, each with 1,000 sequential 1 KiB responses over one persistent loopback connection. These figures cover HTTP only. [Reproduce the benchmark](#benchmark)
+
+## Configuration
+
+By default, `cmitm` listens on `127.0.0.1:8080` without authentication. Run `./cmitm --help` for all flags. Flags override [config.json](config.json). This example changes the port and disables per-request upstream selection.
+
+```sh
+./cmitm config.json --listen=127.0.0.1:9090 --max-upstreams=0
+```
+
+- All destinations share one **TLS certificate**. Supply a PEM chain and matching unencrypted key with `--ca-cert=server.crt --ca-key=server.key`. Otherwise, `cmitm` loads `ca.crt` and `ca.key` from the working directory or generates a temporary pair in memory if both are absent. Clients that verify hostnames need a certificate valid for the target. Use `--insecure` only in controlled tests to disable upstream certificate verification.
+- For **Basic authentication**, set `user` and `pass` in a private JSON file. Keep the listener on a trusted network. Clients send proxy credentials over HTTP before the TLS tunnel exists.
+- **Routing** defaults to a direct connection. Set `--upstream=URL` globally or override it with the `X-Upstream: URL` request header. HTTP and HTTPS upstreams accept Basic credentials in the URL. SOCKS5 supports unauthenticated connections only.
+- Clients handle **redirects**. Chromium decodes supported compression formats. Large and unknown-length responses stream at the client’s pace. An origin read failure returns 502 before the response starts or interrupts an active stream.
+- Every 60 seconds, **logs** report cumulative requests, proxy errors, timeouts and mean elapsed time. Set `--stats-interval=0` to disable. Protect the sensitive output of `--net-log` and `--ssl-key-log-file`.
+
+### Default limits
+
+| Limit | Flag | Standalone | Docker Compose |
+|---|---|---:|---:|
+| Inbound connections | `--max-connections` | 2,048 | 256 |
+| Cached dynamic upstreams | `--max-upstreams` | 32 | 16 |
+| Total upload buffers | `--upload-budget-mib` | 64 MiB | 32 MiB |
+
+Uploads over 16 MiB return 413. Exhausted upload capacity or a full upstream cache with no idle entry returns 503. Default timeouts are 15 s for headers, 10 s for the TLS handshake, 30 s for idle I/O and 120 s for upload and response combined.
+
+## Docker
+
+Place the [release binary](https://github.com/killercc/chromium-mitm-proxy/releases/latest/download/cmitm) at `deploy/cmitm` or [build it](#build-and-test). The image copies only the binary and runs as UID 65532. To change limits, host port or credentials, copy [deploy/.env.example](deploy/.env.example) to `deploy/.env` and edit it before starting.
+
+Run these commands from the repository root.
+
+```sh
+cd deploy
+docker compose up -d --build
+```
+
+For optional settings, run one of these commands in `deploy/` instead. Combine both overlays by passing all three files with `-f`.
+
+```sh
+# Mount server.crt and server.key read-only. UID 65532 needs read access.
+docker compose -f docker-compose.yml -f docker-compose.certs.yml up -d --build
+
+# Balance TCP connections across two replicas. Requires Compose with !reset support.
+docker compose -f docker-compose.yml -f docker-compose.lb.yml up -d --build
+```
+
+To stop, replace `up -d --build` with `down` and keep the same file flags.
 
 ## Build and test
+
+Use Linux x86-64, Git, curl and Python 3.11+. Tests also require OpenSSL. The build script fetches the [pinned NaiveProxy revision](NAIVEPROXY_REV) into `../naiveproxy` and writes `./cmitm` and `deploy/cmitm`. Set `NAIVE_DIR` to choose another checkout and `JOBS` to limit parallel compilation.
 
 ```sh
 ./build.sh && python3 tests/test_proxy.py
 ```
+
+### Benchmark
+
+Run the [benchmark script](tests/benchmark.py) with the [standalone mitmdump 12.3.2 binary](https://downloads.mitmproxy.org/12.3.2/mitmproxy-12.3.2-linux-x86_64.tar.gz).
+
+```sh
+python3 tests/benchmark.py ./cmitm /path/to/mitmdump
+```
+
+Measured on a Ryzen 9 7950X, Linux x86-64 and Python 3.12.3. Each round starts fresh processes, alternates their order and warms up with 100 GETs before timing. The script checks status, body and connection reuse. Startup is excluded. Sizes are uncompressed executables. Results vary by machine and workload.
