@@ -1,0 +1,22 @@
+# Optional TCP load balancer. Only nginx should publish a host port.
+services:
+  proxy:
+    ports: !reset []
+    deploy:
+      replicas: ${REPLICAS:-2}
+  nginx:
+    image: nginx:alpine@sha256:25a0ee122bb000ec1286aa01f6dd34c8e01fb1a2c730e723398c513093cdc2c8
+    entrypoint: ["nginx", "-g", "daemon off;"]
+    user: "101:101"
+    depends_on: [proxy]
+    ports:
+      - "${BIND_IP:-127.0.0.1}:${LB_PORT:-8080}:8080"
+    volumes:
+      - ./nginx.conf:/etc/nginx/nginx.conf:ro
+    read_only: true
+    tmpfs: [/tmp]
+    ulimits:
+      nofile: 8192
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    restart: unless-stopped

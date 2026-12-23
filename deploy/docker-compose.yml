@@ -13,6 +13,8 @@ services:
       - "${BIND_IP:-127.0.0.1}:${LB_PORT:-8080}:8080"
     read_only: true
     init: true
+    ulimits:
+      nofile: 8192
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
     restart: unless-stopped
