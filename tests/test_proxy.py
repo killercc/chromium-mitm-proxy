@@ -48,7 +48,12 @@ class Origin(BaseHTTPRequestHandler):
         self.reply(hashlib.sha256(body).hexdigest().encode())
 
     def do_GET(self):
-        if self.path == "/stall":
+        if self.path == "/redirect":
+            self.reply(b"redirect body", 302, Location="/final", Set_Cookie="test=abc")
+        elif self.path == "/final":
+            self.server.entered.set()
+            self.reply(b"followed")
+        elif self.path == "/stall":
             self.server.resume.wait(4)
             self.reply(b"late")
         elif self.path == "/headers":
@@ -466,6 +471,17 @@ class ProxyTest(unittest.TestCase):
         for value in ("ftp://localhost", "http://localhost:0", "socks5://user:pass@localhost:1080"):
             with self.subTest(value=value):
                 self.assertEqual(self.get("/", **{"X-Upstream": value}).status, 400)
+
+    def test_redirect_returned_to_client(self):
+        self.start()
+        self.http.entered.clear()
+        res = self.get("/redirect")
+        self.assertEqual(res.status, 302)
+        self.assertEqual(res.getheader("Location"), "/final")
+        self.assertEqual(res.getheader("Set-Cookie"), "test=abc")
+        self.assertEqual(res.read(), b"redirect body")
+        self.assertFalse(self.http.entered.is_set())
+        self.assertNotIn(b"test=abc", self.get("/headers").read())
 
     def test_decoding(self):
         self.start()

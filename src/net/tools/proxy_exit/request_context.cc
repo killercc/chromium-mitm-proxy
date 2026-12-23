@@ -6,22 +6,66 @@
 #include "base/strings/string_util.h"
 #include "base/strings/utf_string_conversions.h"
 #include "net/base/auth.h"
+#include "net/base/net_errors.h"
+#include "net/base/network_delegate_impl.h"
 #include "net/base/proxy_string_util.h"
 #include "net/cookies/cookie_store.h"
 #include "net/http/http_auth.h"
 #include "net/http/http_auth_cache.h"
 #include "net/http/http_network_session.h"
+#include "net/http/http_response_headers.h"
 #include "net/http/http_transaction_factory.h"
 #include "net/proxy_resolution/configured_proxy_resolution_service.h"
 #include "net/proxy_resolution/proxy_config.h"
 #include "net/proxy_resolution/proxy_config_service_fixed.h"
 #include "net/proxy_resolution/proxy_config_with_annotation.h"
+#include "net/url_request/url_request.h"
 #include "net/url_request/url_request_context.h"
 #include "net/url_request/url_request_context_builder.h"
 #include "url/gurl.h"
 #include "url/scheme_host_port.h"
 
 namespace net {
+
+namespace {
+
+const char kRedirectHeadersKey = 0;
+
+struct RedirectHeaders : base::SupportsUserData::Data {
+  explicit RedirectHeaders(const HttpResponseHeaders* original)
+      : headers(original) {}
+  scoped_refptr<const HttpResponseHeaders> headers;
+};
+
+class ProxyNetworkDelegate : public NetworkDelegateImpl {
+  int OnHeadersReceived(URLRequest* request,
+                        CompletionOnceCallback,
+                        const HttpResponseHeaders* original,
+                        scoped_refptr<HttpResponseHeaders>* replacement,
+                        const IPEndPoint&,
+                        std::optional<GURL>*,
+                        const std::optional<SSLInfo>&) override {
+    // URLRequest normally discards the body before calling OnReceivedRedirect.
+    // Hide Location from its redirect logic only, retaining the original
+    // headers on this request so clients receive the entire 3xx response.
+    if (original && original->IsRedirect(nullptr)) {
+      request->SetUserData(&kRedirectHeadersKey,
+                           std::make_unique<RedirectHeaders>(original));
+      *replacement =
+          base::MakeRefCounted<HttpResponseHeaders>(original->raw_headers());
+      (*replacement)->RemoveHeader("Location");
+    }
+    return OK;
+  }
+};
+
+}  // namespace
+
+const HttpResponseHeaders* ClientResponseHeaders(const URLRequest& request) {
+  const auto* saved = static_cast<const RedirectHeaders*>(
+      request.GetUserData(&kRedirectHeadersKey));
+  return saved ? saved->headers.get() : request.response_headers();
+}
 
 ProxyOptions::ProxyOptions() = default;
 ProxyOptions::~ProxyOptions() = default;
@@ -73,6 +117,7 @@ std::unique_ptr<URLRequestContext> ProxyOptions::BuildContext(
 
   URLRequestContextBuilder builder;
   builder.DisableHttpCache();
+  builder.set_network_delegate(std::make_unique<ProxyNetworkDelegate>());
   // Cookies belong to the client, even when connections share a context.
   builder.SetCookieStore(nullptr);
   builder.set_net_log(net_log);

@@ -8,8 +8,12 @@
 #include "net/traffic_annotation/network_traffic_annotation.h"
 
 namespace net {
+class HttpResponseHeaders;
+class URLRequest;
 class NetLog;
 class URLRequestContext;
+
+const HttpResponseHeaders* ClientResponseHeaders(const URLRequest& request);
 
 struct ProxyOptions {
   ProxyOptions();

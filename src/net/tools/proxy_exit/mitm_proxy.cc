@@ -67,10 +67,16 @@ class MitmProxy::Connection : public URLRequest::Delegate {
   }
   ~Connection() override = default;
 
-  void OnReceivedRedirect(URLRequest* r,
+  void OnReceivedRedirect(URLRequest* request,
                           const RedirectInfo&,
-                          bool* d) override {
-    *d = false;
+                          bool* defer_redirect) override {
+    // Synthetic redirects (for example, internal scheme upgrades) have no body.
+    *defer_redirect = true;
+    if (!request->response_headers())
+      return SendError(502);
+    expected_ = 0;
+    headers_sent_ = true;
+    Write(ResponseHead(), &Connection::Finish);
   }
 
   void OnResponseStarted(URLRequest* request, int error) override {
@@ -303,7 +309,7 @@ class MitmProxy::Connection : public URLRequest::Delegate {
   }
 
   std::string ResponseHead() const {
-    const auto* h = url_request_->response_headers();
+    const auto* h = ClientResponseHeaders(*url_request_);
     std::set<std::string> omit = {"connection",
                                   "content-length",
                                   "keep-alive",
