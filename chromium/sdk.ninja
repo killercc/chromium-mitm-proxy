@@ -1,0 +1,21 @@
+# Use the compiler, generated headers and linker options from one SDK release.
+cxx = ../../bin/net-cxx
+src = ../../proxy/net/tools/cmitm
+
+rule cxx
+  command = $cxx -I../../proxy -MMD -MF $out.d -c $in -o $out
+  depfile = $out.d
+  deps = gcc
+  description = CXX $in
+
+rule link
+  command = $cxx $in -o $out
+  description = LINK $out
+
+build main.o: cxx $src/main.cc
+build client_request.o: cxx $src/client_request.cc
+build mitm_proxy.o: cxx $src/mitm_proxy.cc
+build request_context.o: cxx $src/request_context.cc
+build client_request_test.o: cxx $src/client_request_test.cc
+build cmitm: link main.o client_request.o mitm_proxy.o request_context.o | ../../lib/libchromium_net.a
+build client_request_test: link client_request_test.o client_request.o | ../../lib/libchromium_net.a

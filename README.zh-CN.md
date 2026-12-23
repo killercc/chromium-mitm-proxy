@@ -19,10 +19,10 @@ curl --noproxy '' -kx http://127.0.0.1:8080 https://example.com/
 
 ## 与 mitmdump 对比
 
-| | cmitm (Chromium 159) | [mitmdump 12.3.2](https://docs.mitmproxy.org/stable/overview/installation/) |
+| | cmitm (Chromium 159 SDK) | [mitmdump 12.3.2](https://docs.mitmproxy.org/stable/overview/installation/) |
 |---|---|---|
-| 本地 HTTP GET | 3,523 次/秒 | 1,297 次/秒 |
-| Linux x86-64 可执行文件 | 24.89 MiB | 31.87 MiB |
+| 本地 HTTP GET | 3,410 次/秒 | 1,010 次/秒 |
+| Linux x86-64 可执行文件 | 25.00 MiB | 31.87 MiB |
 | 运行依赖 | 原生 C++，内置 Chromium Net 和 BoringSSL | 自带 Python 和 OpenSSL |
 | HTTPS 配置 | 自动生成一张临时证书，也可指定证书 | [本地 CA 按域名签发证书](https://docs.mitmproxy.org/stable/concepts/certificates/) |
 
@@ -77,15 +77,23 @@ docker compose -f docker-compose.yml -f docker-compose.lb.yml up -d --build
 
 ## 编译和测试
 
-需要 Linux x86-64、Bash、curl、GNU tar、xz、patch、flock、Python 3.11+ 和 OpenSSL。首次构建会下载数 GB 的 [Chromium 官方源码包](chromium/source.sha256)，校验 SHA-256 后按[清单](chromium/files.txt)将所需源码和工具提取到 `.chromium/`。二进制内置 ICU 数据和 Chrome 根证书库，不读取本地 NSS 根证书。
+需要 Linux x86-64、Bash、curl、GNU tar、xz、flock、Python 3.11+ 和 OpenSSL。默认将[固定版本的 Chromium Net SDK 和 Clang](chromium/packages.json) 校验后缓存到 `.chromium/`，只编译代理和原生测试。
 
 ```sh
 ./build.sh && python3 -m unittest discover -s tests
 ```
 
-构建产物为 `./cmitm` 和 `deploy/cmitm`。可用 `JOBS` 限制并行度，`CHROMIUM_CACHE` 指定缓存目录，`CHROMIUM_ARCHIVE` 指定本地 `.tar.xz`。使用 `--offline` 禁止下载，`--prepare-only` 只准备并检查构建图，不编译。两个选项可同时使用。
+可执行文件 `./cmitm` 和 `deploy/cmitm` 内置 ICU 数据和 Chrome 根证书库，不读取本地 NSS 根证书。分发时请附带 `NOTICE` 和生成的 `THIRD_PARTY_NOTICES.txt`。
 
-运行 `python3 chromium/update.py` 对比固定版本与 Linux 稳定版，只获取版本信息和校验值。加上 `--write` 可更新版本，更新后需重新构建并测试。分发二进制时请附带 `NOTICE` 和生成的 `THIRD_PARTY_NOTICES.txt`。
+| 构建命令 | [159.0.8154.112-r1](https://github.com/killercc/chromium-net/releases/tag/159.0.8154.112-r1) 首次下载量 | 依赖 |
+|---|---:|---|
+| `./build.sh` | 122.80 MiB | SDK 和 Clang |
+| `./build.sh --source` | 307.55 MiB | 精简源码、Clang 和构建工具。在脚本显示的目录里修改源码后，重新运行相同命令。 |
+| `./build.sh --upstream` | 4.46 GiB | [Chromium 官方源码包](chromium/source.sha256)和 `patch`。设置 `CHROMIUM_ARCHIVE` 会选用此模式并读取本地源码包。 |
+
+用 `JOBS` 限制并行度，`CHROMIUM_CACHE` 指定缓存目录，`CHROMIUM_PACKAGES` 指定存放本地 Net 压缩包的目录。`--offline` 禁止下载，`--prepare-only` 只检查构建图，不编译。两个选项可同时使用。
+
+运行 `python3 chromium/update.py` 对比当前固定版本、Chromium Net 最新发布版和 Linux 稳定版，只获取元数据。加上 `--write` 可同步更新到最新发布的 Net 构建包及其对应的官方源码版本，更新后需重新构建并测试。
 
 ### 基准测试
 
@@ -95,4 +103,4 @@ docker compose -f docker-compose.yml -f docker-compose.lb.yml up -d --build
 python3 tests/benchmark.py ./cmitm /path/to/mitmdump
 ```
 
-[在 GitHub Actions 上实测](https://github.com/killercc/chromium-mitm-proxy/actions/runs/51359844554/job/158677639773)，环境为 Intel Xeon 6973P-C、Linux x86-64、Python 3.12.3。每轮启动新进程，交替调整两款工具的测试顺序。先预热 100 次再计时，脚本校验状态码、响应内容和连接复用。计时不含启动耗时，体积按单个解压后的可执行文件计算。不同机器和负载下的结果会有差异。
+[在 GitHub Actions 上实测](https://github.com/killercc/chromium-mitm-proxy/actions/runs/51390707218/job/158784830397)，环境为 Intel Xeon Platinum 8573C、Linux x86-64，测试客户端使用 Python 3.12.3。每轮启动新进程，交替调整两款工具的测试顺序。先预热 100 次再计时，脚本校验状态码、响应内容和连接复用。计时不含启动耗时，体积按单个解压后的可执行文件计算。不同机器和负载下的结果会有差异。

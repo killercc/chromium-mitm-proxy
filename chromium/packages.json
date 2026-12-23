@@ -1,0 +1,27 @@
+{
+  "version": "159.0.8154.112",
+  "source_sha256": "10e4991b2c524301fa4979ac2cb9af9fc60a5e4da99050bd092e8336e35ad992",
+  "packages": {
+    "source": {
+      "name": "chromium-net-source-linux-x64.tar.xz",
+      "size": 44882996,
+      "sha256": "715b8d58da9a22ff70435f63aa0e561ac7dd53672e212d25d9b646b4e406734d"
+    },
+    "sdk": {
+      "name": "chromium-net-sdk-linux-x64.tar.xz",
+      "size": 41357192,
+      "sha256": "64a64403b1be26714713ab47722dfb3c6f281a68079241af58a8d8d305e418a5"
+    },
+    "clang": {
+      "name": "chromium-net-clang-linux-x64.tar.xz",
+      "size": 87410124,
+      "sha256": "78a5d4422cee45c59a54df189e61403c7a61a52624e983074042a7d348befe10"
+    },
+    "tools": {
+      "name": "chromium-net-tools-linux-x64.tar.xz",
+      "size": 190194388,
+      "sha256": "7166f586b3023dd0bfcfc182c8361adaf1920b60c0414e77ca6cf74869004639"
+    }
+  },
+  "tag": "159.0.8154.112-r1"
+}

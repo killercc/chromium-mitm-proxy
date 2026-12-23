@@ -9,6 +9,10 @@ on:
     paths-ignore: ['**.md']
   workflow_dispatch:
     inputs:
+      source:
+        description: Rebuild from the reduced Chromium Net source package
+        type: boolean
+        default: false
       benchmark:
         description: Compare the tested binary with mitmdump on loopback
         type: boolean
@@ -19,8 +23,11 @@ permissions:
 
 jobs:
   build:
+    env:
+      MODE: ${{ inputs.source && 'source' || 'sdk' }}
+      OPTION: ${{ inputs.source && '--source' || '' }}
     concurrency:
-      group: cmitm-${{ github.event_name }}-${{ github.ref }}
+      group: cmitm-${{ github.event_name }}-${{ github.ref }}-${{ inputs.source && 'source' || 'sdk' }}
       cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 150
@@ -29,34 +36,39 @@ jobs:
         with:
           persist-credentials: false
       - name: Check offline builds and version pinning
-        run: python3 -m unittest discover -s tests -p test_chromium.py
+        run: |
+          python3 -m unittest discover -s tests -p test_chromium.py
+          python3 -m unittest discover -s tests -p test_packages.py
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         id: cache
         with:
-          path: .chromium
-          key: chromium-x64-${{ hashFiles('chromium/source.sha256', 'chromium/*.txt') }}-${{ hashFiles('build.sh', 'chromium/args.gn', 'chromium/gn.py', 'chromium/*.patch', 'src/**') }}
+          path: .chromium/net-*
+          key: net-${{ env.MODE }}-${{ hashFiles('chromium/packages.json') }}-${{ hashFiles('build.sh', 'chromium/args.gn', 'chromium/gn.py', 'chromium/sdk.ninja', 'src/**') }}
           restore-keys: |
-            chromium-x64-${{ hashFiles('chromium/source.sha256', 'chromium/*.txt') }}-
+            net-${{ env.MODE }}-${{ hashFiles('chromium/packages.json') }}-
       - name: Validate deployment options
         run: |
           docker compose -f deploy/docker-compose.yml config --quiet
           docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.certs.yml config --quiet
           docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.lb.yml config --quiet
           docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.certs.yml -f deploy/docker-compose.lb.yml config --quiet
-      - name: Prepare Chromium and check the build graph
+      - name: Prepare Chromium Net and check the build graph
         id: prepare
-        run: ./build.sh --prepare-only
+        run: ./build.sh $OPTION --prepare-only
       - name: Build cmitm and run native tests
         run: |
-          ./build.sh --offline
+          ./build.sh $OPTION --offline
+          ./build.sh $OPTION --offline --prepare-only | grep -F 'ninja: no work to do.'
           cmp cmitm deploy/cmitm
+          test -s THIRD_PARTY_NOTICES.txt
+          stat -c '%n %s bytes' cmitm
           readelf -d cmitm | grep NEEDED
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: >-
           !cancelled() && steps.cache.outputs.cache-hit != 'true' &&
-          (steps.prepare.outcome == 'success' || hashFiles('.chromium/*/.gn') != '')
+          steps.prepare.outcome == 'success'
         with:
-          path: .chromium
+          path: .chromium/net-*
           key: ${{ steps.cache.outputs.cache-primary-key }}
       - run: python3 tests/test_proxy.py
       - name: Verify standalone Docker image

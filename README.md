@@ -19,10 +19,10 @@ The proxy decrypts HTTPS traffic. Use it only with permission. For this local de
 
 ## Compared with mitmdump
 
-| | cmitm (Chromium 159) | [mitmdump 12.3.2](https://docs.mitmproxy.org/stable/overview/installation/) |
+| | cmitm (Chromium 159 SDK) | [mitmdump 12.3.2](https://docs.mitmproxy.org/stable/overview/installation/) |
 |---|---|---|
-| Local HTTP GET | 3,523 requests/s | 1,297 requests/s |
-| Linux x86-64 executable | 24.89 MiB | 31.87 MiB |
+| Local HTTP GET | 3,410 requests/s | 1,010 requests/s |
+| Linux x86-64 executable | 25.00 MiB | 31.87 MiB |
 | Runtime | Native C++ with Chromium Net and BoringSSL | Bundled Python and OpenSSL |
 | HTTPS setup | One temporary or supplied server certificate | [Local CA issues a certificate per host](https://docs.mitmproxy.org/stable/concepts/certificates/) |
 
@@ -77,15 +77,23 @@ To stop, replace `up -d --build` with `down` and keep the same file flags.
 
 ## Build and test
 
-Use Linux x86-64 with Bash, curl, GNU tar, xz, patch, flock, Python 3.11+ and OpenSSL. The first build downloads a multi-gigabyte [official Chromium archive](chromium/source.sha256), verifies its SHA-256 and extracts [selected sources and tools](chromium/files.txt) into `.chromium/`. The binary embeds ICU data and the Chrome Root Store. It does not load local NSS roots.
+Use Linux x86-64 with Bash, curl, GNU tar, xz, flock, Python 3.11+ and OpenSSL. By default, the build verifies and caches the [pinned Chromium Net SDK and Clang](chromium/packages.json) in `.chromium/`. Only the proxy and its native test need to be compiled.
 
 ```sh
 ./build.sh && python3 -m unittest discover -s tests
 ```
 
-The build writes `./cmitm` and `deploy/cmitm`. Set `JOBS` to limit parallelism, `CHROMIUM_CACHE` to move the cache or `CHROMIUM_ARCHIVE` to use a local `.tar.xz`. Use `--offline` to forbid downloads and `--prepare-only` to check the build graph without compiling. Both flags can be combined.
+The executables `./cmitm` and `deploy/cmitm` embed ICU data and the Chrome Root Store. Local NSS roots are ignored. Redistribute the binary with `NOTICE` and the generated `THIRD_PARTY_NOTICES.txt`.
 
-Run `python3 chromium/update.py` to compare the pin with Linux Stable using only release metadata. Add `--write` to update the pin, then rebuild and test. Redistribute the binary with `NOTICE` and the generated `THIRD_PARTY_NOTICES.txt`.
+| Build | First download for [159.0.8154.112-r1](https://github.com/killercc/chromium-net/releases/tag/159.0.8154.112-r1) | Dependencies |
+|---|---:|---|
+| `./build.sh` | 122.80 MiB | SDK and Clang |
+| `./build.sh --source` | 307.55 MiB | Selected sources, Clang and build tools. Edit the printed source tree and rerun the same command. |
+| `./build.sh --upstream` | 4.46 GiB | [Official Chromium archive](chromium/source.sha256) and `patch`. Setting `CHROMIUM_ARCHIVE` selects this mode with a local archive. |
+
+Set `JOBS` to limit parallelism, `CHROMIUM_CACHE` to move the cache or `CHROMIUM_PACKAGES` to use a directory of local Net archives. Use `--offline` to forbid downloads and `--prepare-only` to check the build graph without compiling. Both options can be combined.
+
+`python3 chromium/update.py` compares the pin, the latest Chromium Net release and Linux Stable using metadata only. Add `--write` to pin the latest published Net packages and the matching upstream archive, then rebuild and test.
 
 ### Benchmark
 
@@ -95,4 +103,4 @@ Run the [benchmark script](tests/benchmark.py) with the [standalone mitmdump 12.
 python3 tests/benchmark.py ./cmitm /path/to/mitmdump
 ```
 
-[Measured on GitHub Actions](https://github.com/killercc/chromium-mitm-proxy/actions/runs/51359844554/job/158677639773) with an Intel Xeon 6973P-C, Linux x86-64 and Python 3.12.3. Each round starts fresh processes, alternates their order and warms up with 100 GETs before timing. The script checks status, body and connection reuse. Startup is excluded. Sizes are uncompressed executables. Results vary by machine and workload.
+[Measured on GitHub Actions](https://github.com/killercc/chromium-mitm-proxy/actions/runs/51390707218/job/158784830397) on an Intel Xeon Platinum 8573C running Linux x86-64, with a Python 3.12.3 test client. Each round starts fresh processes, alternates their order and warms up with 100 GETs before timing. The script checks status, body and connection reuse. Startup is excluded. Sizes are uncompressed executables. Results vary by machine and workload.

@@ -44,8 +44,8 @@ class OfflineTest(unittest.TestCase):
         self.env = dict(os.environ, PATH=f"{self.tmp}:{os.environ['PATH']}",
                         CHROMIUM_CACHE=str(self.tmp / "cache"), CHROMIUM_ARCHIVE="")
 
-    def check_failure(self, message):
-        proc = subprocess.run(["./build.sh", "--offline", "--prepare-only"],
+    def check_failure(self, message, *args):
+        proc = subprocess.run(["./build.sh", *args, "--offline", "--prepare-only"],
                               env=self.env, capture_output=True, text=True, timeout=10)
         self.assertNotEqual(proc.returncode, 0)
         self.assertNotIn("unexpected download", proc.stderr)
@@ -53,7 +53,7 @@ class OfflineTest(unittest.TestCase):
         self.assertFalse(any(p.is_dir() for p in (self.tmp / "cache").iterdir()))
 
     def test_cache_miss(self):
-        self.check_failure("No cache")
+        self.check_failure("No cache", "--upstream")
 
     def test_modified_archive(self):
         archive = self.tmp / "untrusted archive.tar.xz"
