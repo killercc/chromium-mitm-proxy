@@ -64,6 +64,13 @@ use_nss_certs=false enable_backup_ref_ptr_support=false
 enable_dangling_raw_ptr_checks=false symbol_level=0 use_clang_modules=false
 '
 
+# NaiveProxy forces a tunnel even for HTTP. URLRequest still sends proxy
+# credentials on absolute-form HTTP requests, so restore Chromium's routing
+# for this build only. Fail on drift and leave the checkout unchanged.
+patch_file="$SCRIPT_DIR/patches/http-upstream.patch"
+git apply --check "$patch_file"
+git apply "$patch_file"
+trap 'git apply --reverse "$patch_file"' EXIT
 echo "[4/5] Build..."
 "$NINJA" -C out/Release -j "${JOBS:-$(nproc)}" net/tools/proxy_exit:proxy_exit
 

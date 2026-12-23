@@ -15,35 +15,23 @@
 #include "base/strings/string_split.h"
 #include "base/strings/string_util.h"
 #include "base/strings/stringprintf.h"
-#include "base/strings/utf_string_conversions.h"
 #include "base/task/single_thread_task_runner.h"
-#include "net/base/auth.h"
 #include "net/base/elements_upload_data_stream.h"
 #include "net/base/io_buffer.h"
 #include "net/base/net_errors.h"
 #include "net/base/network_handle.h"
 #include "net/base/upload_bytes_element_reader.h"
-#include "net/cert/cert_verifier.h"
-#include "net/cert_net/cert_net_fetcher_url_request.h"
 #include "net/filter/filter_source_stream.h"
-#include "net/http/http_auth.h"
-#include "net/http/http_auth_cache.h"
-#include "net/http/http_network_session.h"
 #include "net/http/http_response_headers.h"
 #include "net/http/http_status_code.h"
-#include "net/http/http_transaction_factory.h"
 #include "net/log/net_log.h"
-#include "net/proxy_resolution/configured_proxy_resolution_service.h"
-#include "net/proxy_resolution/proxy_config.h"
-#include "net/proxy_resolution/proxy_config_service_fixed.h"
-#include "net/proxy_resolution/proxy_config_with_annotation.h"
 #include "net/socket/server_socket.h"
 #include "net/socket/stream_socket.h"
 #include "net/ssl/ssl_server_config.h"
 #include "net/tools/proxy_exit/client_request.h"
+#include "net/tools/proxy_exit/proxy_options.h"
 #include "net/url_request/url_request.h"
 #include "net/url_request/url_request_context.h"
-#include "net/url_request/url_request_context_builder.h"
 #include "third_party/boringssl/src/include/openssl/bio.h"
 #include "third_party/boringssl/src/include/openssl/pem.h"
 #include "third_party/boringssl/src/include/openssl/pool.h"
@@ -244,6 +232,8 @@ class MitmProxy::Connection : public URLRequest::Delegate {
     auto upstream = request_.headers.GetHeader("X-Upstream").value_or("");
     request_.StripProxyHeaders();
     URLRequestContext* ctx = proxy_->GetContextForUpstream(upstream);
+    if (!ctx)
+      return SendError(400);
     url_request_ =
         ctx->CreateRequest(target_url, MAXIMUM_PRIORITY, this,
                            traffic_annotation_, handles::kInvalidNetworkHandle);
@@ -404,24 +394,21 @@ class MitmProxy::Connection : public URLRequest::Delegate {
 // ======================== MitmProxy ========================
 
 MitmProxy::MitmProxy(std::unique_ptr<ServerSocket> server_socket,
-                     const std::string& listen_user,
-                     const std::string& listen_pass,
-                     const std::string& cert_path,
-                     const std::string& key_path,
-                     bool insecure,
+                     const ProxyOptions& options,
                      URLRequestContext* default_context,
                      NetLog* net_log,
                      const NetworkTrafficAnnotationTag& traffic_annotation)
     : listen_socket_(std::move(server_socket)),
-      insecure_(insecure),
+      options_(options),
       default_context_(default_context),
       net_log_(net_log),
       traffic_annotation_(traffic_annotation) {
-  if (!listen_user.empty() || !listen_pass.empty())
+  if (!options.user.empty() || !options.pass.empty())
     listen_user_ =
-        "Basic " + base::Base64Encode(listen_user + ":" + listen_pass);
+        "Basic " + base::Base64Encode(options.user + ":" + options.pass);
 
-  CHECK(LoadCert(cert_path, key_path)) << "Failed to load certificate";
+  CHECK(LoadCert(options.ca_cert, options.ca_key))
+      << "Failed to load certificate";
 
   base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
       FROM_HERE,
@@ -495,74 +482,11 @@ URLRequestContext* MitmProxy::GetContextForUpstream(
   if (it != upstream_contexts_.end())
     return it->second.get();
 
-  // Build a new context for this upstream
-  URLRequestContextBuilder builder;
-  builder.DisableHttpCache();
-  builder.set_net_log(net_log_);
-  builder.SetSpdyAndQuicEnabled(true, true);
-
-  HttpNetworkSessionParams params;
-  params.enable_http2 = true;
-  params.enable_quic = true;
-  params.spdy_session_max_recv_window_size = 15 * 1024 * 1024;
-  params.http2_settings[spdy::SETTINGS_HEADER_TABLE_SIZE] = 65536;
-  params.http2_settings[spdy::SETTINGS_INITIAL_WINDOW_SIZE] = 6 * 1024 * 1024;
-  params.http2_settings[spdy::SETTINGS_MAX_CONCURRENT_STREAMS] = 1000;
-  params.http2_settings[spdy::SETTINGS_MAX_HEADER_LIST_SIZE] = 262144;
-  params.enable_http2_settings_grease = true;
-  params.ignore_certificate_errors = insecure_;
-  builder.set_http_network_session_params(params);
-
-  // Parse upstream URL: extract user:pass and build clean proxy URI
-  GURL proxy_url(upstream);
-  std::string clean_proxy;
-  std::string auth_user, auth_pass;
-  if (proxy_url.is_valid() && proxy_url.has_host()) {
-    clean_proxy = std::string(proxy_url.scheme()) + "://" +
-                  std::string(proxy_url.host()) + ":" +
-                  std::string(proxy_url.port().empty() ? std::string_view("80")
-                                                       : proxy_url.port());
-    if (proxy_url.has_username())
-      auth_user = proxy_url.username();
-    if (proxy_url.has_password())
-      auth_pass = proxy_url.password();
-  } else {
-    clean_proxy = upstream;
-  }
-
-  ProxyConfig pc;
-  pc.proxy_rules().type = ProxyConfig::ProxyRules::Type::PROXY_LIST;
-  pc.proxy_rules().ParseFromString(clean_proxy);
-  auto svc = ConfiguredProxyResolutionService::CreateWithoutProxyResolver(
-      std::make_unique<ProxyConfigServiceFixed>(
-          ProxyConfigWithAnnotation(pc, traffic_annotation_)),
-      nullptr, net_log_);
-  svc->ForceReloadProxyConfig();
-  builder.set_proxy_resolution_service(std::move(svc));
-
-  auto fetcher = base::MakeRefCounted<CertNetFetcherURLRequest>();
-  builder.SetCertVerifier(CertVerifier::CreateDefault(std::move(fetcher)));
-
-  auto ctx = builder.Build();
-
-  // Set proxy authentication if credentials were provided
-  if (!auth_user.empty()) {
-    auto* session = ctx->http_transaction_factory()->GetSession();
-    auto* auth_cache = session->http_auth_cache();
-    url::SchemeHostPort proxy_origin(proxy_url);
-    auth_cache->Add(proxy_origin, HttpAuth::AUTH_PROXY,
-                    /*realm=*/{}, HttpAuth::AUTH_SCHEME_BASIC, {},
-                    /*challenge=*/"Basic",
-                    AuthCredentials(base::UTF8ToUTF16(auth_user),
-                                    base::UTF8ToUTF16(auth_pass)),
-                    /*path=*/"/");
-  }
-
-  auto* raw = ctx.get();
-  upstream_contexts_[upstream] = std::move(ctx);
-
-  LOG(INFO) << "Created context for upstream: " << upstream;
-  return raw;
+  auto ctx = options_.BuildContext(upstream, net_log_, traffic_annotation_);
+  if (!ctx)
+    return nullptr;
+  return upstream_contexts_.emplace(upstream, std::move(ctx))
+      .first->second.get();
 }
 
 void MitmProxy::DoAcceptLoop() {

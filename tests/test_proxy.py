@@ -1,5 +1,6 @@
 """End-to-end checks against a locally built proxy and loopback-only origins."""
 
+import base64
 import contextlib
 import gzip
 import hashlib
@@ -45,7 +46,9 @@ class Origin(BaseHTTPRequestHandler):
         self.reply(hashlib.sha256(body).hexdigest().encode())
 
     def do_GET(self):
-        if self.path == "/short":
+        if self.path == "/headers":
+            self.reply(str(self.headers).encode())
+        elif self.path == "/short":
             self.send_response(200)
             self.send_header("Content-Length", "100")
             self.end_headers()
@@ -82,10 +85,29 @@ class Origin(BaseHTTPRequestHandler):
     do_HEAD = do_GET
 
 
+class Upstream(Origin):
+    """A local stub that never opens an outbound connection."""
+
+    def do_CONNECT(self):
+        self.server.tunnels.append(self.headers.get("Proxy-Authorization"))
+        self.send_response_only(200, "Connection Established")
+        self.end_headers()
+        self.close_connection = True
+        # Terminate the tunnel locally to observe headers delivered to an origin.
+        with self.server.target_tls.wrap_socket(self.connection, server_side=True) as tls:
+            Origin(tls, self.client_address, self.server)
+
+    def do_GET(self):
+        self.server.authorization = self.headers.get("Proxy-Authorization")
+        self.server.forwarded = dict(self.headers)
+        self.reply(str(self.server.server_port).encode())
+
+
 @contextlib.contextmanager
 def server(handler, cert=None, key=None):
     with ThreadingHTTPServer((HOST, 0), handler) as srv:
         srv.resume = threading.Event()
+        srv.tunnels = []
         if cert:
             ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
             ctx.load_cert_chain(cert, key)
@@ -270,6 +292,45 @@ class ProxyTest(unittest.TestCase):
         res = conn.getresponse()
         self.assertEqual(res.getheader("Content-Length"), "6")
         self.assertEqual(res.read(), b"")
+
+    def test_upstream_auth_and_override(self):
+        first = self.enterContext(server(Upstream))
+        second = self.enterContext(server(Upstream))
+        self.start(f"--upstream=http://user:p%40ss@{HOST}:{first.server_port}")
+        target = "http://origin.test/?hidden=secret-query"
+        for upstream, expected, credentials in [
+            (None, first, b"user:p@ss"),
+            (f"http://test:other-pass@{HOST}:{second.server_port}", second, b"test:other-pass"),
+            (None, first, b"user:p@ss"),
+        ]:
+            conn = self.connect()
+            conn.request("GET", target, headers={"X-Upstream": upstream} if upstream else {})
+            res = conn.getresponse()
+            self.assertEqual(res.status, 200, self.logs())
+            self.assertEqual(res.read(), str(expected.server_port).encode())
+            self.assertEqual(expected.authorization, "Basic " + base64.b64encode(credentials).decode())
+            self.assertNotIn("X-Upstream", expected.forwarded)
+            self.assertEqual(expected.tunnels, [])
+        for secret in ("p%40ss", "p@ss", "other-pass", "secret-query"):
+            self.assertNotIn(secret, self.logs())
+
+    def test_https_upstream_credentials_stay_on_connect(self):
+        upstream = self.enterContext(server(Upstream))
+        upstream.target_tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        upstream.target_tls.load_cert_chain(self.cert, self.key)
+        self.start(f"--upstream=http://user:password@{HOST}:{upstream.server_port}")
+        conn = self.connect()
+        conn.request("GET", "https://origin.test/headers")
+        res = conn.getresponse()
+        self.assertEqual(res.status, 200, self.logs())
+        self.assertEqual(upstream.tunnels, ["Basic dXNlcjpwYXNzd29yZA=="])
+        self.assertNotIn(b"proxy-authorization", res.read().lower())
+
+    def test_invalid_upstream(self):
+        self.start()
+        for value in ("ftp://localhost", "http://localhost:0", "socks5://user:pass@localhost:1080"):
+            with self.subTest(value=value):
+                self.assertEqual(self.get("/", **{"X-Upstream": value}).status, 400)
 
     def test_decoding(self):
         self.start()

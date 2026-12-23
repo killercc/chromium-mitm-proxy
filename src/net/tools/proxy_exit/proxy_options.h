@@ -1,0 +1,37 @@
+// Copyright 2026 Chromium MITM Proxy authors. All rights reserved.
+
+#ifndef NET_TOOLS_PROXY_EXIT_PROXY_OPTIONS_H_
+#define NET_TOOLS_PROXY_EXIT_PROXY_OPTIONS_H_
+
+#include <memory>
+#include <string>
+#include "net/traffic_annotation/network_traffic_annotation.h"
+
+namespace net {
+class NetLog;
+class URLRequestContext;
+
+struct ProxyOptions {
+  ProxyOptions();
+  ~ProxyOptions();
+  std::string addr = "0.0.0.0";
+  int port = 8080;
+  std::string user;
+  std::string pass;
+  std::string ca_cert = "ca.crt";
+  std::string ca_key = "ca.key";
+  std::string upstream_proxy;
+  int max_connections = 2048;
+  bool insecure = false;
+  std::string net_log_file;
+  std::string ssl_key_log_file;
+  std::string host_resolver_rules;
+
+  std::unique_ptr<URLRequestContext> BuildContext(
+      const std::string& upstream,
+      NetLog* net_log,
+      const NetworkTrafficAnnotationTag& annotation) const;
+};
+
+}  // namespace net
+#endif  // NET_TOOLS_PROXY_EXIT_PROXY_OPTIONS_H_

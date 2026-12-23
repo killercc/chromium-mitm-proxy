@@ -5,6 +5,8 @@ executable("proxy_exit") {
     "main.cc",
     "mitm_proxy.cc",
     "mitm_proxy.h",
+    "proxy_options.h",
+    "request_context.cc",
   ]
   deps = [
     "//base",

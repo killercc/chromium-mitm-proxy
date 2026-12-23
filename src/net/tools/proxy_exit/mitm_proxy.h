@@ -15,6 +15,7 @@
 
 namespace net {
 
+struct ProxyOptions;
 class NetLog;
 class ServerSocket;
 class StreamSocket;
@@ -23,11 +24,7 @@ class URLRequestContext;
 class MitmProxy {
  public:
   MitmProxy(std::unique_ptr<ServerSocket> server_socket,
-            const std::string& listen_user,
-            const std::string& listen_pass,
-            const std::string& cert_path,
-            const std::string& key_path,
-            bool insecure,
+            const ProxyOptions& options,
             URLRequestContext* default_context,
             NetLog* net_log,
             const NetworkTrafficAnnotationTag& traffic_annotation);
@@ -50,7 +47,7 @@ class MitmProxy {
 
   std::unique_ptr<ServerSocket> listen_socket_;
   std::string listen_user_;
-  bool insecure_;
+  const ProxyOptions& options_;
   URLRequestContext* default_context_;
   NetLog* net_log_;
   const NetworkTrafficAnnotationTag& traffic_annotation_;
