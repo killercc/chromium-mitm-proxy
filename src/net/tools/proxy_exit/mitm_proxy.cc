@@ -18,6 +18,7 @@
 #include "net/base/elements_upload_data_stream.h"
 #include "net/base/io_buffer.h"
 #include "net/base/net_errors.h"
+#include "net/base/network_handle.h"
 #include "net/base/upload_bytes_element_reader.h"
 #include "net/cert/cert_verifier.h"
 #include "net/cert_net/cert_net_fetcher_url_request.h"
@@ -225,7 +226,7 @@ class MitmProxy::Connection : public URLRequest::Delegate {
 
     URLRequestContext* ctx = proxy_->GetContextForUpstream(upstream);
     url_request_ = ctx->CreateRequest(
-        target_url, MAXIMUM_PRIORITY, this, traffic_annotation_);
+        target_url, MAXIMUM_PRIORITY, this, traffic_annotation_, handles::kInvalidNetworkHandle);
     url_request_->set_method(method_);
     url_request_->SetExtraRequestHeaders(request_headers_);
 

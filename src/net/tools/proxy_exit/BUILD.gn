@@ -1,0 +1,13 @@
+executable("proxy_exit") {
+  sources = [
+    "main.cc",
+    "mitm_proxy.cc",
+    "mitm_proxy.h",
+  ]
+  deps = [
+    "//base",
+    "//crypto",
+    "//net",
+    "//url",
+  ]
+}

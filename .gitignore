@@ -1,6 +1,6 @@
 # Binaries
-proxy_exit
-deploy/proxy_exit
+/proxy_exit
+/deploy/proxy_exit
 
 # Certificates (runtime generated)
 *.crt
