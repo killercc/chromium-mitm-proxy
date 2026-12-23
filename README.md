@@ -1,4 +1,4 @@
-# proxy_exit
+# Chromium MITM Proxy
 
 基于 Chromium 网络栈的 MITM HTTP 代理。目标服务器看到的是 Chrome 浏览器的 TLS 指纹（JA3/JA4/Akamai HTTP/2），而非爬虫客户端自身的指纹。
 
@@ -188,7 +188,7 @@ git clone --depth 1 https://github.com/klzgrad/naiveproxy.git ../naiveproxy
 ## 项目结构
 
 ```
-chromium_proxy_exit/
+chromium-mitm-proxy/
 ├── proxy_exit              # 可执行文件
 ├── build.sh               # 编译脚本
 ├── config.json            # 本地运行配置示例
