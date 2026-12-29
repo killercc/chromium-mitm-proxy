@@ -129,7 +129,7 @@ class PackageTest(unittest.TestCase):
         ninja.symlink_to(shutil.which("ninja"))
         proc = subprocess.run(["./build.sh", "--offline", "--prepare-only"], cwd=checkout,
                               env=env, capture_output=True, text=True, timeout=10, check=True)
-        self.assertIn("[7/7] LINK", proc.stdout)
+        self.assertIn("[8/8] LINK", proc.stdout)
         self.assertFalse((sdk / "out/Release/cmitm").exists())
 
     def test_build_cli_does_not_fall_back_to_full_chromium(self):

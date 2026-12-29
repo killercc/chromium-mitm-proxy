@@ -298,9 +298,9 @@ class MitmProxy::Connection : public URLRequest::Delegate {
     auto ctx = proxy_->GetContextForUpstream(upstream);
     if (!ctx.has_value())
       return SendError(ctx.error());
-    url_request_ = (*ctx)->CreateRequest(target_url, MAXIMUM_PRIORITY, this,
-                                         traffic_annotation_,
-                                         handles::kInvalidNetworkHandle);
+    url_request_ = (*ctx)->CreateRequest(
+        target_url, proxy_->options_.fingerprint.request_priority(), this,
+        traffic_annotation_, handles::kInvalidNetworkHandle);
     url_request_->set_method(request_.method);
     url_request_->SetExtraRequestHeaders(request_.headers);
     if (!request_.body.empty()) {

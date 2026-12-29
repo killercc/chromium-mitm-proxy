@@ -1,6 +1,21 @@
 {
   "listen": "127.0.0.1:8080",
   "insecure": false,
+  "ja3": {
+    "groups": [4588, 29, 23, 24],
+    "prefer-aes-256": false,
+    "tls13-only": false
+  },
+  "h2": {
+    "header-table-size": 65536,
+    "max-concurrent-streams": 1000,
+    "initial-window-size": 6291456,
+    "max-header-list-size": 262144,
+    "connection-window": 15728640,
+    "grease": true,
+    "end-stream-data": false,
+    "request-priority": 5
+  },
   "max-connections": 2048,
   "max-upstreams": 32
 }

@@ -71,6 +71,8 @@ jobs:
           path: .chromium/net-*
           key: ${{ steps.cache.outputs.cache-primary-key }}
       - run: python3 tests/test_proxy.py
+      - name: Verify outbound TLS and HTTP/2 on loopback
+        run: python3 tests/test_fingerprint.py
       - name: Verify standalone Docker image
         run: |
           docker build -t cmitm-test deploy

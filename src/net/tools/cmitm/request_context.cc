@@ -128,12 +128,7 @@ std::unique_ptr<URLRequestContext> ProxyOptions::BuildContext(
   HttpNetworkSessionParams params;
   params.enable_http2 = true;
   params.enable_quic = true;
-  params.spdy_session_max_recv_window_size = 15 * 1024 * 1024;
-  params.http2_settings[spdy::SETTINGS_HEADER_TABLE_SIZE] = 65536;
-  params.http2_settings[spdy::SETTINGS_INITIAL_WINDOW_SIZE] = 6 * 1024 * 1024;
-  params.http2_settings[spdy::SETTINGS_MAX_CONCURRENT_STREAMS] = 1000;
-  params.http2_settings[spdy::SETTINGS_MAX_HEADER_LIST_SIZE] = 262144;
-  params.enable_http2_settings_grease = true;
+  fingerprint.Apply(builder, params);
   params.ignore_certificate_errors = insecure;
   builder.set_http_network_session_params(params);
 

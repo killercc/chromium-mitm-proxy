@@ -5,6 +5,8 @@
 
 #include <memory>
 #include <string>
+
+#include "net/tools/cmitm/fingerprint.h"
 #include "net/traffic_annotation/network_traffic_annotation.h"
 
 namespace net {
@@ -25,6 +27,7 @@ struct ProxyOptions {
   std::string ca_cert;
   std::string ca_key;
   std::string upstream_proxy;
+  FingerprintOptions fingerprint;
   int max_connections = 2048;
   int max_upstreams = 32;
   int upload_budget_mib = 64;

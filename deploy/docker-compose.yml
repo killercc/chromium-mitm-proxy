@@ -6,6 +6,8 @@ services:
       - "--user=${PROXY_USER:-}"
       - "--pass=${PROXY_PASS:-}"
       - "--upstream=${PROXY_UPSTREAM:-}"
+      - "--ja3=${PROXY_JA3:-default}"
+      - "--h2=${PROXY_H2:-default}"
       - "--max-connections=${MAX_CONN:-256}"
       - "--max-upstreams=${MAX_UPSTREAMS:-16}"
       - "--upload-budget-mib=${UPLOAD_BUDGET_MIB:-32}"

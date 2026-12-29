@@ -1,6 +1,6 @@
 **Chromium MITM Proxy** 使用 Chromium 网络栈转发 HTTP 和 HTTPS 请求，在 Linux x86-64 上只需一个可执行文件。
 
-[English](README.md) · [下载版本](https://github.com/killercc/chromium-mitm-proxy/releases) · [配置](#配置) · [Docker](#docker) · [编译和测试](#编译和测试)
+[English](README.md) · [下载版本](https://github.com/killercc/chromium-mitm-proxy/releases) · [配置](#配置) · [指纹](#出站指纹) · [Docker](#docker) · [编译和测试](#编译和测试)
 
 ## 快速开始
 
@@ -21,8 +21,8 @@ curl --noproxy '' -kx http://127.0.0.1:8080 https://example.com/
 
 | | cmitm (Chromium 159 SDK) | [mitmdump 12.3.2](https://docs.mitmproxy.org/stable/overview/installation/) |
 |---|---|---|
-| 本地 HTTP GET | 3,410 次/秒 | 1,010 次/秒 |
-| Linux x86-64 可执行文件 | 25.00 MiB | 31.87 MiB |
+| 本地 HTTP GET | 2,161 次/秒 | 844 次/秒 |
+| Linux x86-64 可执行文件 | 25.01 MiB | 31.87 MiB |
 | 运行依赖 | 原生 C++，内置 Chromium Net 和 BoringSSL | 自带 Python 和 OpenSSL |
 | HTTPS 配置 | 自动生成一张临时证书，也可指定证书 | [本地 CA 按域名签发证书](https://docs.mitmproxy.org/stable/concepts/certificates/) |
 
@@ -41,6 +41,33 @@ curl --noproxy '' -kx http://127.0.0.1:8080 https://example.com/
 - **上游**　默认直连目标站。用 `--upstream=URL` 指定全局上游，或用请求头 `X-Upstream: URL` 覆盖。HTTP 和 HTTPS 上游支持在 URL 中携带 Basic 凭据。SOCKS5 仅支持无认证模式。
 - **响应**　由客户端处理重定向。Chromium 自动解压支持的编码。大响应和未知长度响应会按客户端读取进度分段传输。源站读取失败时，尚未开始响应则返回 502，已经开始传输则中断连接。
 - **日志**　每 60 秒汇总请求数、代理错误、超时和平均耗时，设 `--stats-interval=0` 可关闭。`--net-log` 和 `--ssl-key-log-file` 输出含敏感数据，请妥善保护。
+
+### 出站指纹
+
+在配置文件中将 `ja3` 和 `h2` 写成 JSON 对象，或直接通过命令行传入。命令行按字段覆盖文件配置，`--ja3=default` 和 `--h2=default` 可分别恢复整组默认值。Compose 使用 `PROXY_JA3` 和 `PROXY_H2` 传入同样的 JSON。
+
+```sh
+./cmitm --ja3='{"groups":[4588,29,24,23],"prefer-aes-256":true}' \
+        --h2='{"initial-window-size":1048576,"connection-window":4194304,"grease":false}'
+```
+
+| 字段 | 默认值 | 作用与取值 |
+|---|---|---|
+| `ja3.groups` | `[4588,29,23,24]` | 重排 TLS 支持组，每个编号须出现一次 |
+| `ja3.prefer-aes-256` | `false` | TLS 1.3 优先使用 AES-256 |
+| `ja3.tls13-only` | `false` | 仅允许 TLS 1.3，无法连接只支持旧版本的服务器 |
+| `h2.header-table-size` | 65536 | HPACK 动态表大小，0–65536 |
+| `h2.max-header-list-size` | 262144 | 响应头列表大小上限，1–262144 |
+| `h2.max-concurrent-streams` | 1000 | 非负整数，设为 `null` 时省略该项 |
+| `h2.initial-window-size` | 6291456 | 单流初始接收窗口，正整数 |
+| `h2.connection-window` | 15728640 | 连接接收窗口总量，设为最小值 65535 时省略初始 WINDOW_UPDATE |
+| `h2.grease` | `true` | 在 SETTINGS 中加入一个随机保留项 |
+| `h2.end-stream-data` | `false` | 用空 DATA 帧结束无请求体的请求 |
+| `h2.request-priority` | 5 | 0–5，影响 H2 HEADERS 权重及 Chromium 对各协议的请求调度 |
+
+大小以字节计，整数上限为 2147483647。握手设置对新建的出站连接生效，包括通过 `X-Upstream` 建立的连接。复用连接时不会重新握手。
+
+`ja3` 调整 ClientHello 字段，无法指定固定的 JA3 哈希。Chromium 会打乱 TLS 扩展顺序，并控制 H2 SETTINGS 和伪请求头的顺序。与协议默认值相同的 SETTINGS 项可能被省略。
 
 ### 默认限制
 
@@ -103,4 +130,4 @@ docker compose -f docker-compose.yml -f docker-compose.lb.yml up -d --build
 python3 tests/benchmark.py ./cmitm /path/to/mitmdump
 ```
 
-[在 GitHub Actions 上实测](https://github.com/killercc/chromium-mitm-proxy/actions/runs/51390707218/job/158784830397)，环境为 Intel Xeon Platinum 8573C、Linux x86-64，测试客户端使用 Python 3.12.3。每轮启动新进程，交替调整两款工具的测试顺序。先预热 100 次再计时，脚本校验状态码、响应内容和连接复用。计时不含启动耗时，体积按单个解压后的可执行文件计算。不同机器和负载下的结果会有差异。
+[在 GitHub Actions 上实测](https://github.com/killercc/chromium-mitm-proxy/actions/runs/52438885743/job/162216957644)，环境为 AMD EPYC 7763、Linux x86-64，测试客户端使用 Python 3.12.3。每轮启动新进程，交替调整两款工具的测试顺序。先预热 100 次再计时，脚本校验状态码、响应内容和连接复用。计时不含启动耗时，体积按单个解压后的可执行文件计算。不同机器和负载下的结果会有差异。

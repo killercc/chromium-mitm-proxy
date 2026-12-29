@@ -56,6 +56,8 @@ bool SetOption(net::ProxyOptions& config,
                std::string_view key,
                const base::Value& value,
                bool from_cli) {
+  if (key == "ja3" || key == "h2")
+    return config.fingerprint.Set(key, value, from_cli);
   if (key == "insecure") {
     if (from_cli && value.GetString().empty())
       config.insecure = true;
@@ -192,6 +194,9 @@ int main(int argc, char* argv[]) {
            "  --ca-cert=PATH        PEM server certificate chain\n"
            "  --ca-key=PATH         Matching PEM private key\n"
            "  --upstream=URL        Upstream proxy\n"
+           "  --ja3=JSON            TLS groups, prefer-aes-256, tls13-only\n"
+           "  --h2=JSON             HTTP/2 SETTINGS, windows, priorities\n"
+           "                        Use default to reset either object\n"
            "  --max-connections=N   Max connections (default: 2048)\n"
            "  --max-upstreams=N     Cached dynamic upstreams (32, 0 disables)\n"
            "  --upload-budget-mib=N Aggregate upload buffer limit (64 MiB)\n"

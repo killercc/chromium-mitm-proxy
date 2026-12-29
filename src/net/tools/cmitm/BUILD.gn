@@ -17,6 +17,8 @@ executable("cmitm") {
   sources = [
     # Linux's OOM handler needs this even when //base omits Blink support.
     "//base/process/memory.cc",
+    "fingerprint.cc",
+    "fingerprint.h",
     "main.cc",
     "mitm_proxy.cc",
     "mitm_proxy.h",

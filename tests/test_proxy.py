@@ -145,7 +145,7 @@ def unused_port():
         return sock.getsockname()[1]
 
 
-class ProxyTest(unittest.TestCase):
+class ProxyCase(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.tmp = cls.enterClassContext(tempfile.TemporaryDirectory())
@@ -218,6 +218,8 @@ class ProxyTest(unittest.TestCase):
         conn.request("GET", self.url(path), headers=headers)
         return conn.getresponse()
 
+
+class ProxyTest(ProxyCase):
     def test_cli_name(self):
         help_text = subprocess.check_output([BINARY, "--help"], text=True, timeout=3)
         self.assertEqual(help_text.splitlines()[0], "Usage: cmitm [config.json] [OPTIONS]")
